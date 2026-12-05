@@ -1,6 +1,6 @@
-build/
-coverage/
+/build/
+/coverage/
 .DS_Store
-*.log
-.env*
+/*.log
+/.env*
 !.env.example
