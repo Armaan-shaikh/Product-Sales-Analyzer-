@@ -2,16 +2,25 @@ import type {
   BasketAnalysisResponse,
   ConcentrationResponse,
   ContributionResponse,
+  CoverDaysProductItem,
+  CoverDaysRequirementResponse,
   DataChecksResponse,
   DataIssueCategorySummary,
   DataIssueSample,
   DataIssueSeverity,
-  PriceDiscountResponse,
+  ForecastConfidenceLabel,
+  ForecastTrendLabel,
+  PredictionResponse,
   ProductComparisonResponse,
   ProductDetailResponse,
   ProductListItem,
+  ProductRegionAllocationItem,
   ProductSalesResponse,
+  ProductStoreAllocationItem,
+  ProductStoreForecastItem,
+  RecommendationResponse,
   StoreOption,
+  StoreRecommendationItem,
   TimingAnalysisResponse,
   TopOfStoreResponse,
   UploadedFileSummary,
@@ -67,6 +76,8 @@ export interface ProductStoreAgg {
   voidLines: number;
   orderCount: number;
   lineCount: number;
+  dayMask: number;
+  bucketRev: [number, number, number, number, number];
 }
 
 export interface DailyAgg {
@@ -1278,135 +1289,1188 @@ class AnalyticsStore {
     };
   }
 
-  getPriceDiscount(
-    filter: ScopeFilter = {},
-    options?: { productLimit?: number },
-  ): PriceDiscountResponse {
-    const { items } = this.getMergedProducts(filter);
-    const productLimit = Math.min(Math.max(options?.productLimit || 40, 10), 10000);
+  getPrediction(params: {
+    region?: string;
+    store?: string;
+    productId?: string;
+    limit?: number;
+  }): PredictionResponse {
+    const filter: ScopeFilter = { region: params.region, store: params.store };
+    const limit = Math.min(Math.max(params.limit || 200, 10), 5000);
 
-    let grossRevenue = 0;
-    let totalDiscount = 0;
-    let discountedLines = 0;
-    let totalLines = 0;
-    let totalExpectedMrpValue = 0;
-    let voidAmount = 0;
-    let voidLineCount = 0;
+    const popcount32 = (mask: number): number => {
+      let n = mask >>> 0;
+      let c = 0;
+      while (n) {
+        n &= n - 1;
+        c += 1;
+      }
+      return c;
+    };
 
-    const discTypeMap = new Map<string, { lines: number; discountAmount: number; grossSales: number }>();
-    const paymentMap = new Map<string, { lines: number; revenue: number }>();
-    const catMap = new Map<string, { grossSales: number; discountAmount: number; voidAmount: number }>();
+    const computeBucketMomentumPct = (buckets: [number, number, number, number, number]): number => {
+      // OLS normalized slope across non-zero chronological 6-day buckets
+      const pts: Array<{ x: number; y: number }> = [];
+      for (let i = 0; i < 5; i++) {
+        if (buckets[i] > 0) pts.push({ x: i, y: buckets[i] });
+      }
+      if (pts.length < 2) return 0;
+      const meanX = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+      const meanY = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+      if (meanY <= 0) return 0;
+      let num = 0;
+      let den = 0;
+      for (const p of pts) {
+        num += (p.x - meanX) * (p.y - meanY);
+        den += (p.x - meanX) ** 2;
+      }
+      if (den === 0) return 0;
+      const slopePerBucket = num / den;
+      // Full-month change ratio (4 bucket steps) clamped smoothly to [-28%, +35%]
+      const rawPct = ((slopePerBucket * 4) / meanY) * 100;
+      return Math.max(-28, Math.min(35, rawPct));
+    };
+
+    const addDaysUtc = (isoDate: string, deltaDays: number): Date => {
+      const parts = isoDate.split('-').map(Number);
+      const base =
+        parts.length === 3 && !parts.some(Number.isNaN)
+          ? new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]))
+          : new Date();
+      base.setUTCDate(base.getUTCDate() + deltaDays);
+      return base;
+    };
+
+    const toIso = (d: Date): string => d.toISOString().slice(0, 10);
+    const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    const formatShortUtc = (d: Date): string => `${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]}`;
+    const formatHrLabel = (h: number): string => {
+      if (h === 0) return '12 AM';
+      if (h < 12) return `${h} AM`;
+      if (h === 12) return '12 PM';
+      return `${h - 12} PM`;
+    };
+    const fmtMoney = (val: number): string => {
+      const abs = Math.abs(val);
+      if (abs >= 1e7) return `${(val / 1e7).toFixed(2)} Cr`;
+      if (abs >= 1e5) return `${(val / 1e5).toFixed(2)} L`;
+      if (abs >= 1e3) return `${(val / 1e3).toFixed(1)}K`;
+      return Math.round(val).toLocaleString('en-IN');
+    };
+
+    // 1. Gather store metadata & resolve target store / scope
+    const storeMap = new Map<string, StoreMeta>();
+    const prodMeta = new Map<string, ProductMeta>();
+    const storeDates = new Map<string, Set<string>>();
+    const scopeDailyMap = new Map<string, { revenue: number; qty: number; orders: number }>();
+    const weekdayRev = [0, 0, 0, 0, 0, 0, 0];
+    const weekdayDateSets = Array.from({ length: 7 }, () => new Set<string>());
+    const hourRev = new Array<number>(24).fill(0);
+
+    // Aggregate per (storeKey, productId) or per productId across scoped stores
+    const isSingleStore = Boolean(filter.store && filter.store !== 'ALL');
 
     for (const slice of this.slices.values()) {
-      for (const ps of slice.productStoreStats.values()) {
-        if (!matchesScope(ps.region, ps.storeKey, filter)) continue;
-        grossRevenue += ps.revenue;
-        totalDiscount += ps.discount;
-        discountedLines += ps.discountedLines;
-        totalLines += ps.lineCount;
-        totalExpectedMrpValue += ps.mrpLineExpected;
-        voidAmount += ps.voidAmt;
-        voidLineCount += ps.voidLines;
-
-        const meta = slice.products.get(ps.productId);
-        const catName = meta?.category || 'Uncategorized';
-        const c = catMap.get(catName) || { grossSales: 0, discountAmount: 0, voidAmount: 0 };
-        c.grossSales += ps.revenue;
-        c.discountAmount += ps.discount;
-        c.voidAmount += ps.voidAmt;
-        catMap.set(catName, c);
+      for (const st of slice.stores.values()) {
+        const ex = storeMap.get(st.storeKey);
+        if (ex) {
+          ex.revenue += st.revenue;
+          ex.quantity += st.quantity;
+          ex.orders += st.orders;
+          ex.discount += st.discount;
+          ex.voidAmount += st.voidAmount;
+          ex.lineCount += st.lineCount;
+        } else {
+          storeMap.set(st.storeKey, { ...st });
+        }
       }
-
-      for (const dt of slice.discountTypeStats.values()) {
-        if (!matchesScope(dt.region, dt.storeKey, filter)) continue;
-        const ex = discTypeMap.get(dt.type) || { lines: 0, discountAmount: 0, grossSales: 0 };
-        ex.lines += dt.lines;
-        ex.discountAmount += dt.discountAmt;
-        ex.grossSales += dt.grossSales;
-        discTypeMap.set(dt.type, ex);
-      }
-
-      for (const pm of slice.paymentModeStats.values()) {
-        if (!matchesScope(pm.region, pm.storeKey, filter)) continue;
-        const ex = paymentMap.get(pm.mode) || { lines: 0, revenue: 0 };
-        ex.lines += pm.lines;
-        ex.revenue += pm.revenue;
-        paymentMap.set(pm.mode, ex);
+      for (const [pid, meta] of slice.products.entries()) {
+        if (!prodMeta.has(pid)) prodMeta.set(pid, meta);
       }
     }
 
-    const totalPayRev = Array.from(paymentMap.values()).reduce((a, b) => a + b.revenue, 0);
+    // Determine effective storeKey label
+    const targetStoreMeta = isSingleStore ? storeMap.get(filter.store!) : undefined;
+    const selectedStoreKey = targetStoreMeta ? targetStoreMeta.storeKey : 'ALL';
+    const selectedStoreName = targetStoreMeta
+      ? `${targetStoreMeta.storeName} (${targetStoreMeta.storeCode})`
+      : filter.region && filter.region !== 'ALL'
+        ? `All Stores in ${filter.region}`
+        : 'All Loaded Stores';
+    const selectedRegion = targetStoreMeta
+      ? targetStoreMeta.region
+      : filter.region && filter.region !== 'ALL'
+        ? filter.region
+        : 'ALL';
 
-    const byDiscountType = Array.from(discTypeMap.entries())
-      .map(([type, v]) => ({
-        type,
-        lines: v.lines,
-        discountAmount: v.discountAmount,
-        grossSales: v.grossSales,
-        avgDiscountPct:
-          v.grossSales + v.discountAmount > 0
-            ? (v.discountAmount / (v.grossSales + v.discountAmount)) * 100
-            : 0,
-      }))
-      .sort((a, b) => b.discountAmount - a.discountAmount);
+    // Collect daily trading dates, weekday seasonality, hourly peaks, and scoped product-store stats
+    interface MergedPS {
+      storeKey: string;
+      storeName: string;
+      storeCode: string;
+      region: string;
+      productId: string;
+      revenue: number;
+      qty: number;
+      orders: number;
+      discount: number;
+      voidAmt: number;
+      dayMask: number;
+      bucketRev: [number, number, number, number, number];
+    }
 
-    const byCategory = Array.from(catMap.entries())
-      .map(([category, v]) => ({
-        category,
-        grossSales: v.grossSales,
-        discountAmount: v.discountAmount,
-        discountRatePct:
-          v.grossSales + v.discountAmount > 0
-            ? (v.discountAmount / (v.grossSales + v.discountAmount)) * 100
-            : 0,
-        voidAmount: v.voidAmount,
-      }))
-      .sort((a, b) => b.discountAmount - a.discountAmount);
+    const mergedPS = new Map<string, MergedPS>();
+    const globalDates = new Set<string>();
+    const networkProductRevPerStore = new Map<string, { rev: number; stores: Set<string> }>();
 
-    const byPaymentMode = Array.from(paymentMap.entries())
-      .map(([mode, v]) => ({
-        mode,
-        lines: v.lines,
-        revenue: v.revenue,
-        sharePct: totalPayRev > 0 ? (v.revenue / totalPayRev) * 100 : 0,
-      }))
-      .sort((a, b) => b.revenue - a.revenue);
+    for (const slice of this.slices.values()) {
+      for (const d of slice.dailyStoreStats.values()) {
+        if (!matchesScope(d.region, d.storeKey, filter)) continue;
+        globalDates.add(d.date);
+        let sDates = storeDates.get(d.storeKey);
+        if (!sDates) {
+          sDates = new Set();
+          storeDates.set(d.storeKey, sDates);
+        }
+        sDates.add(d.date);
+        const ex = scopeDailyMap.get(d.date);
+        if (ex) {
+          ex.revenue += d.revenue;
+          ex.qty += d.qty;
+          ex.orders += d.orders;
+        } else {
+          scopeDailyMap.set(d.date, { revenue: d.revenue, qty: d.qty, orders: d.orders });
+        }
+        const wd = getWeekdayInfo(d.date);
+        weekdayDateSets[wd.index].add(d.date);
+      }
 
-    const mostDiscountedProducts = items
-      .filter((p) => p.totalDiscount > 0)
-      .sort((a, b) => b.totalDiscount - a.totalDiscount)
-      .slice(0, productLimit)
-      .map((p) => ({
-        productId: p.productId,
-        name: p.name,
-        category: p.category,
-        unit: p.unit,
-        avgMrp: p.avgMrp,
-        avgPricePerUnit: p.avgPricePerUnit,
-        grossSales: p.totalRevenue,
-        discountAmount: p.totalDiscount,
-        discountRatePct: p.discountRatePct,
-        voidAmount: p.voidAmount,
-      }));
+      for (const t of slice.timingStats.values()) {
+        if (!matchesScope(t.region, t.storeKey, filter)) continue;
+        weekdayRev[t.weekdayIndex] += t.revenue;
+        hourRev[t.hour] += t.revenue;
+      }
+
+      for (const ps of slice.productStoreStats.values()) {
+        let net = networkProductRevPerStore.get(ps.productId);
+        if (!net) {
+          net = { rev: 0, stores: new Set() };
+          networkProductRevPerStore.set(ps.productId, net);
+        }
+        net.rev += ps.revenue;
+        net.stores.add(ps.storeKey);
+
+        if (!matchesScope(ps.region, ps.storeKey, filter)) continue;
+        const key = isSingleStore ? `${ps.storeKey}\x1f${ps.productId}` : `ALL\x1f${ps.productId}`;
+        const stInfo = storeMap.get(ps.storeKey);
+        let acc = mergedPS.get(key);
+        if (!acc) {
+          acc = {
+            storeKey: isSingleStore ? ps.storeKey : 'ALL',
+            storeName: isSingleStore ? stInfo?.storeName || ps.storeKey : selectedStoreName,
+            storeCode: isSingleStore ? stInfo?.storeCode || '' : 'ALL',
+            region: isSingleStore ? ps.region : selectedRegion,
+            productId: ps.productId,
+            revenue: 0,
+            qty: 0,
+            orders: 0,
+            discount: 0,
+            voidAmt: 0,
+            dayMask: 0,
+            bucketRev: [0, 0, 0, 0, 0],
+          };
+          mergedPS.set(key, acc);
+        }
+        acc.revenue += ps.revenue;
+        acc.qty += ps.qty;
+        acc.orders += ps.orderCount;
+        acc.discount += ps.discount;
+        acc.voidAmt += ps.voidAmt;
+        acc.dayMask |= ps.dayMask;
+        for (let b = 0; b < 5; b++) {
+          acc.bucketRev[b] += ps.bucketRev[b];
+        }
+      }
+    }
+
+    const sortedDates = Array.from(globalDates).sort();
+    const observedDays = Math.max(1, sortedDates.length);
+    const minDate = sortedDates[0] || '';
+    const maxDate = sortedDates[sortedDates.length - 1] || new Date().toISOString().slice(0, 10);
+
+    // Normalized weekday seasonality multipliers (mean = 1.0, bounded [0.72, 1.35])
+    const avgDailyByWd = weekdayRev.map((rev, i) => rev / Math.max(1, weekdayDateSets[i].size));
+    const overallWdMean = avgDailyByWd.reduce((a, b) => a + b, 0) / 7;
+    const weekdayMult = avgDailyByWd.map((v) =>
+      overallWdMean > 0 ? Math.max(0.72, Math.min(1.35, v / overallWdMean)) : 1,
+    );
+
+    // Find peak weekday & peak hour for plain-English "When" explanation
+    let peakWdIdx = 0;
+    let secondWdIdx = 1;
+    const wdSorted = weekdayMult.map((m, i) => ({ i, m })).sort((a, b) => b.m - a.m);
+    peakWdIdx = wdSorted[0]?.i ?? 5;
+    secondWdIdx = wdSorted[1]?.i ?? 6;
+
+    let peakHrIdx = 18;
+    let maxHrVal = -1;
+    for (let h = 0; h < 24; h++) {
+      if (hourRev[h] > maxHrVal) {
+        maxHrVal = hourRev[h];
+        peakHrIdx = h;
+      }
+    }
+
+    // Helper: Holt damped trend projection for a single MergedPS record
+    const PHI = 0.96; // daily damping factor so 6-month trend converges realistically
+    const forecastDayMultiplier = (dailyDrift: number, dayOffset: number): number => {
+      // Geometric sum of damped drift: (phi * (1 - phi^t)) / (1 - phi)
+      const dampedSteps = (PHI * (1 - Math.pow(PHI, dayOffset))) / (1 - PHI);
+      const mult = 1 + dailyDrift * dampedSteps;
+      return Math.max(0.45, Math.min(1.65, mult));
+    };
+
+    const items: ProductStoreForecastItem[] = [];
+    for (const rec of mergedPS.values()) {
+      const meta = prodMeta.get(rec.productId);
+      const activeSellingDays = Math.max(1, popcount32(rec.dayMask));
+      const dailyBaseRev = rec.revenue / observedDays;
+      const dailyBaseQty = rec.qty / observedDays;
+      const dailyBaseOrders = rec.orders / observedDays;
+      const momentumPct = computeBucketMomentumPct(rec.bucketRev);
+
+      // Convert full-month momentum% into a conservative daily drift rate
+      const dailyDrift = (momentumPct / 100) / Math.max(20, observedDays);
+
+      // Confidence score (45% - 92%) based on selling-day coverage, order volume, and bucket stability
+      const coverageRatio = Math.min(1, activeSellingDays / observedDays);
+      const orderSignal = Math.min(1, Math.log10(Math.max(1, rec.orders) + 1) / 2.2);
+      const nonZeroBuckets = rec.bucketRev.filter((v) => v > 0);
+      let cvPenalty = 0;
+      if (nonZeroBuckets.length >= 2) {
+        const bMean = nonZeroBuckets.reduce((a, b) => a + b, 0) / nonZeroBuckets.length;
+        const bStd = Math.sqrt(
+          nonZeroBuckets.reduce((a, v) => a + (v - bMean) ** 2, 0) / nonZeroBuckets.length,
+        );
+        cvPenalty = bMean > 0 ? Math.min(0.28, (bStd / bMean) * 0.25) : 0;
+      }
+      const confidencePct = Math.round(
+        Math.max(45, Math.min(92, 42 + coverageRatio * 28 + orderSignal * 26 - cvPenalty * 40)),
+      );
+      const confidenceLabel: ForecastConfidenceLabel =
+        confidencePct >= 76 ? 'High' : confidencePct >= 60 ? 'Moderate' : 'Directional';
+
+      // Spread factor for prediction interval (±10% for High, up to ±26% for Directional)
+      const band50Pct = Math.max(0.09, Math.min(0.26, (100 - confidencePct) / 170));
+      const band6mPct = Math.min(0.35, band50Pct * 1.45);
+
+      let f50Rev = 0;
+      let f50Qty = 0;
+      let f50Orders = 0;
+      for (let d = 1; d <= 50; d++) {
+        const dt = addDaysUtc(maxDate, d);
+        const wdIdx = (dt.getUTCDay() + 6) % 7;
+        const factor = forecastDayMultiplier(dailyDrift, d) * weekdayMult[wdIdx];
+        f50Rev += dailyBaseRev * factor;
+        f50Qty += dailyBaseQty * factor;
+        f50Orders += dailyBaseOrders * factor;
+      }
+
+      let f6mRev = 0;
+      let f6mQty = 0;
+      let f6mOrders = 0;
+      for (let d = 1; d <= 180; d++) {
+        const dt = addDaysUtc(maxDate, d);
+        const wdIdx = (dt.getUTCDay() + 6) % 7;
+        const factor = forecastDayMultiplier(dailyDrift, d) * weekdayMult[wdIdx];
+        f6mRev += dailyBaseRev * factor;
+        f6mQty += dailyBaseQty * factor;
+        f6mOrders += dailyBaseOrders * factor;
+      }
+
+      const avgDaily50 = f50Rev / 50;
+      const runRateDeltaPct = dailyBaseRev > 0 ? ((avgDaily50 - dailyBaseRev) / dailyBaseRev) * 100 : 0;
+      const trend: ForecastTrendLabel =
+        runRateDeltaPct >= 4.5 ? 'Growing' : runRateDeltaPct <= -4.5 ? 'Softening' : 'Stable';
+
+      items.push({
+        productId: rec.productId,
+        productName: meta?.name || rec.productId,
+        category: meta?.category || 'Uncategorized',
+        subCategory: meta?.subCategory || 'Uncategorized',
+        brand: meta?.brand || 'Unbranded',
+        unit: meta?.unit || 'Unit',
+        storeKey: rec.storeKey,
+        storeName: rec.storeName,
+        storeCode: rec.storeCode,
+        region: rec.region,
+        observedDays,
+        activeSellingDays,
+        observedRevenue: rec.revenue,
+        observedQuantity: rec.qty,
+        observedOrders: rec.orders,
+        avgPricePerUnit: rec.qty > 0 ? rec.revenue / rec.qty : 0,
+        dailyBaselineRevenue: dailyBaseRev,
+        dailyBaselineQuantity: dailyBaseQty,
+        momentumPct,
+        forecast50dRevenue: f50Rev,
+        forecast50dRevenueLow: f50Rev * (1 - band50Pct),
+        forecast50dRevenueHigh: f50Rev * (1 + band50Pct),
+        forecast50dQuantity: f50Qty,
+        forecast50dOrders: Math.round(f50Orders),
+        forecast6mRevenue: f6mRev,
+        forecast6mRevenueLow: f6mRev * (1 - band6mPct),
+        forecast6mRevenueHigh: f6mRev * (1 + band6mPct),
+        forecast6mQuantity: f6mQty,
+        forecast6mOrders: Math.round(f6mOrders),
+        trend,
+        confidenceLabel,
+        confidencePct,
+      });
+    }
+
+    items.sort((a, b) => b.forecast50dRevenue - a.forecast50dRevenue);
+
+    let growingCount = 0;
+    let stableCount = 0;
+    let softeningCount = 0;
+    let total50dRevenue = 0;
+    let total6mRevenue = 0;
+    let confSum = 0;
+    for (const it of items) {
+      if (it.trend === 'Growing') growingCount += 1;
+      else if (it.trend === 'Softening') softeningCount += 1;
+      else stableCount += 1;
+      total50dRevenue += it.forecast50dRevenue;
+      total6mRevenue += it.forecast6mRevenue;
+      confSum += it.confidencePct;
+    }
+
+    const selectedProduct =
+      (params.productId ? items.find((p) => p.productId === params.productId) : items[0]) || null;
+
+    // Build 50-day daily chart series + 6-month monthly chart series for the selectedProduct
+    const series50Days: PredictionResponse['series50Days'] = [];
+    const series6Months: PredictionResponse['series6Months'] = [];
+    let explanation: PredictionResponse['explanation'] = null;
+
+    if (selectedProduct) {
+      const dailyDrift = (selectedProduct.momentumPct / 100) / Math.max(20, observedDays);
+      const band50Pct = Math.max(0.09, Math.min(0.26, (100 - selectedProduct.confidencePct) / 170));
+      const band6mPct = Math.min(0.35, band50Pct * 1.45);
+
+      // Historical daily series: use productDailyStats scaled to store share if single store
+      const prodDailyRaw = new Map<string, { rev: number; qty: number }>();
+      let prodRegionTotalRev = 0;
+      for (const slice of this.slices.values()) {
+        const pMap = slice.productDailyStats.get(selectedProduct.productId);
+        if (!pMap) continue;
+        for (const [key, val] of pMap.entries()) {
+          const sep = key.indexOf('\x1f');
+          const reg = key.slice(0, sep);
+          const dt = key.slice(sep + 1);
+          if (selectedRegion !== 'ALL' && reg !== selectedRegion) continue;
+          prodRegionTotalRev += val.revenue;
+          const ex = prodDailyRaw.get(dt);
+          if (ex) {
+            ex.rev += val.revenue;
+            ex.qty += val.qty;
+          } else {
+            prodDailyRaw.set(dt, { rev: val.revenue, qty: val.qty });
+          }
+        }
+      }
+
+      const scaleToScope =
+        prodRegionTotalRev > 0 ? selectedProduct.observedRevenue / prodRegionTotalRev : 1;
+
+      const histDates = sortedDates.slice(-21); // last 21 historical days for clean visual continuity
+      for (const dt of histDates) {
+        const dObj = addDaysUtc(dt, 0);
+        const raw = prodDailyRaw.get(dt);
+        const hRev = raw ? raw.rev * scaleToScope : 0;
+        const hQty = raw ? raw.qty * scaleToScope : 0;
+        series50Days.push({
+          date: dt,
+          label: formatShortUtc(dObj),
+          phase: 'historical',
+          historicalRevenue: Number(hRev.toFixed(2)),
+          forecastRevenue: null,
+          lowRevenue: null,
+          highRevenue: null,
+          historicalQuantity: Number(hQty.toFixed(3)),
+          forecastQuantity: null,
+          lowQuantity: null,
+          highQuantity: null,
+        });
+      }
+
+      // Connect last historical point into forecast smoothly on the chart
+      for (let d = 1; d <= 50; d++) {
+        const dtObj = addDaysUtc(maxDate, d);
+        const wdIdx = (dtObj.getUTCDay() + 6) % 7;
+        const factor = forecastDayMultiplier(dailyDrift, d) * weekdayMult[wdIdx];
+        const fRev = selectedProduct.dailyBaselineRevenue * factor;
+        const fQty = selectedProduct.dailyBaselineQuantity * factor;
+        const progressiveBand = band50Pct * (0.65 + 0.35 * (d / 50));
+        series50Days.push({
+          date: toIso(dtObj),
+          label: formatShortUtc(dtObj),
+          phase: 'forecast',
+          historicalRevenue: null,
+          forecastRevenue: Number(fRev.toFixed(2)),
+          lowRevenue: Number((fRev * (1 - progressiveBand)).toFixed(2)),
+          highRevenue: Number((fRev * (1 + progressiveBand)).toFixed(2)),
+          historicalQuantity: null,
+          forecastQuantity: Number(fQty.toFixed(3)),
+          lowQuantity: Number((fQty * (1 - progressiveBand)).toFixed(3)),
+          highQuantity: Number((fQty * (1 + progressiveBand)).toFixed(3)),
+        });
+      }
+
+      // 6-Month Chart Series: Observed 30-day normalized baseline + Months 1..6
+      const normalized30dRev = selectedProduct.dailyBaselineRevenue * 30;
+      const normalized30dQty = selectedProduct.dailyBaselineQuantity * 30;
+      const normalized30dOrders = Math.round((selectedProduct.observedOrders / observedDays) * 30);
+
+      series6Months.push({
+        monthKey: 'observed',
+        label: 'Observed (30d avg)',
+        phase: 'observed',
+        revenue: Number(normalized30dRev.toFixed(2)),
+        revenueLow: Number(normalized30dRev.toFixed(2)),
+        revenueHigh: Number(normalized30dRev.toFixed(2)),
+        quantity: Number(normalized30dQty.toFixed(2)),
+        quantityLow: Number(normalized30dQty.toFixed(2)),
+        quantityHigh: Number(normalized30dQty.toFixed(2)),
+        orders: normalized30dOrders,
+      });
+
+      const baseDailyOrders = selectedProduct.observedOrders / observedDays;
+      for (let m = 0; m < 6; m++) {
+        const startDay = m * 30 + 1;
+        const endDay = (m + 1) * 30;
+        const midDate = addDaysUtc(maxDate, startDay + 14);
+        const monthLabel = `${MONTH_NAMES[midDate.getUTCMonth()]} ${midDate.getUTCFullYear()}`;
+        const monthKey = `${midDate.getUTCFullYear()}-${String(midDate.getUTCMonth() + 1).padStart(2, '0')}`;
+        let mRev = 0;
+        let mQty = 0;
+        let mOrd = 0;
+        for (let d = startDay; d <= endDay; d++) {
+          const dtObj = addDaysUtc(maxDate, d);
+          const wdIdx = (dtObj.getUTCDay() + 6) % 7;
+          const factor = forecastDayMultiplier(dailyDrift, d) * weekdayMult[wdIdx];
+          mRev += selectedProduct.dailyBaselineRevenue * factor;
+          mQty += selectedProduct.dailyBaselineQuantity * factor;
+          mOrd += baseDailyOrders * factor;
+        }
+        const mBand = band6mPct * (0.65 + 0.35 * ((m + 1) / 6));
+        series6Months.push({
+          monthKey,
+          label: monthLabel,
+          phase: 'forecast',
+          revenue: Number(mRev.toFixed(2)),
+          revenueLow: Number((mRev * (1 - mBand)).toFixed(2)),
+          revenueHigh: Number((mRev * (1 + mBand)).toFixed(2)),
+          quantity: Number(mQty.toFixed(2)),
+          quantityLow: Number((mQty * (1 - mBand)).toFixed(2)),
+          quantityHigh: Number((mQty * (1 + mBand)).toFixed(2)),
+          orders: Math.round(mOrd),
+        });
+      }
+
+      // Plain-English 5-part explanation: What, Why, When, How, What Will
+      const netStats = networkProductRevPerStore.get(selectedProduct.productId);
+      const netAvgPerStore =
+        netStats && netStats.stores.size > 0 ? netStats.rev / netStats.stores.size : 0;
+      const storeVsNetworkText =
+        isSingleStore && netAvgPerStore > 0
+          ? selectedProduct.observedRevenue >= netAvgPerStore * 1.15
+            ? `This store sells ${(selectedProduct.observedRevenue / netAvgPerStore).toFixed(1)}× more of this item than the average store in your network.`
+            : selectedProduct.observedRevenue <= netAvgPerStore * 0.85
+              ? `This store currently sells ${Math.round((selectedProduct.observedRevenue / netAvgPerStore) * 100)}% of the network store average for this item.`
+              : `This store performs right in line with your network store average for this item.`
+          : `Across the selected scope, this product generated ${selectedProduct.observedOrders.toLocaleString('en-IN')} customer orders.`;
+
+      const momentumWord =
+        selectedProduct.trend === 'Growing'
+          ? `trending upward (${selectedProduct.momentumPct >= 0 ? '+' : ''}${selectedProduct.momentumPct.toFixed(1)}% stronger in the second half of the month compared to the start)`
+          : selectedProduct.trend === 'Softening'
+            ? `slowing down (${selectedProduct.momentumPct.toFixed(1)}% softer toward the end of the observed period)`
+            : `holding steady (${selectedProduct.momentumPct >= 0 ? '+' : ''}${selectedProduct.momentumPct.toFixed(1)}% variation across the month)`;
+
+      const unitWord = selectedProduct.unit.toLowerCase();
+      const weeklyQty = selectedProduct.dailyBaselineQuantity * 7;
+      const weeklyRev = selectedProduct.dailyBaselineRevenue * 7;
+      const peakWdName = WEEKDAY_NAMES[peakWdIdx] || 'Saturday';
+      const secondWdName = WEEKDAY_NAMES[secondWdIdx] || 'Sunday';
+      const peakHourText = `${formatHrLabel(peakHrIdx)}–${formatHrLabel((peakHrIdx + 1) % 24)}`;
+
+      explanation = {
+        what: `"${selectedProduct.productName}" at ${selectedStoreName} is currently selling an average of ${selectedProduct.dailyBaselineQuantity.toFixed(2)} ${unitWord}/day (about ${weeklyQty.toFixed(1)} ${unitWord} and ${fmtMoney(weeklyRev)} in sales per week). Across the ${observedDays} observed days, customers bought it in ${selectedProduct.observedOrders.toLocaleString('en-IN')} separate orders at an average selling price of ${fmtMoney(selectedProduct.avgPricePerUnit)} per ${unitWord}.`,
+        why: `Demand for this product is ${momentumWord}. It recorded active sales on ${selectedProduct.activeSellingDays} out of ${observedDays} trading days (${Math.round((selectedProduct.activeSellingDays / observedDays) * 100)}% daily consistency), giving this forecast ${selectedProduct.confidenceLabel} confidence (${selectedProduct.confidencePct}%). ${storeVsNetworkText}`,
+        when: `Shoppers buy most heavily on ${peakWdName}s and ${secondWdName}s, with store checkout traffic peaking around ${peakHourText}. Plan replenishment deliveries 2–3 days before ${peakWdName} to prevent weekend stockouts, and review monthly reorder volume at the 50-day mark.`,
+        how: `This forecast runs 100% locally with zero external APIs. It takes your store's actual daily sales baseline, multiplies each future calendar day by this store's real Monday–Sunday shopping pattern, and applies a damped momentum curve (Holt damping 0.96/day) so short-term spikes taper smoothly instead of over-promising over 6 months.`,
+        whatWill: `Over the next 50 days, "${selectedProduct.productName}" is expected to generate about ${fmtMoney(selectedProduct.forecast50dRevenue)} (safe range: ${fmtMoney(selectedProduct.forecast50dRevenueLow)} to ${fmtMoney(selectedProduct.forecast50dRevenueHigh)}) across ~${selectedProduct.forecast50dQuantity.toFixed(1)} ${unitWord} and ${selectedProduct.forecast50dOrders.toLocaleString('en-IN')} orders. Over the next 6 months (180 days), expect roughly ${fmtMoney(selectedProduct.forecast6mRevenue)} (range: ${fmtMoney(selectedProduct.forecast6mRevenueLow)} to ${fmtMoney(selectedProduct.forecast6mRevenueHigh)}) and ~${selectedProduct.forecast6mQuantity.toFixed(1)} ${unitWord}.`,
+      };
+    }
 
     return {
+      scopeLabel: selectedStoreName,
+      selectedStoreKey,
+      selectedStoreName,
+      selectedRegion,
+      observedDateRange: minDate ? { min: minDate, max: maxDate, days: observedDays } : null,
       summary: {
-        grossRevenue,
-        totalDiscount,
-        overallDiscountRatePct:
-          grossRevenue + totalDiscount > 0
-            ? (totalDiscount / (grossRevenue + totalDiscount)) * 100
-            : 0,
-        discountedLineSharePct: totalLines > 0 ? (discountedLines / totalLines) * 100 : 0,
-        avgMrpRealizationPct:
-          totalExpectedMrpValue > 0 ? (grossRevenue / totalExpectedMrpValue) * 100 : 100,
-        voidAmount,
-        voidLineCount,
+        totalProductsForecasted: items.length,
+        growingCount,
+        stableCount,
+        softeningCount,
+        total50dRevenue,
+        total6mRevenue,
+        avgConfidencePct: items.length > 0 ? Math.round(confSum / items.length) : 0,
       },
-      byDiscountType,
-      byCategory,
-      byPaymentMode,
-      mostDiscountedProducts,
+      products: items.slice(0, limit),
+      selectedProduct,
+      series50Days,
+      series6Months,
+      explanation,
+    };
+  }
+
+  getRecommendation(params: {
+    mode: 'store' | 'product';
+    region?: string;
+    store?: string;
+    productId?: string;
+  }): RecommendationResponse {
+    const popcount32 = (mask: number): number => {
+      let n = mask >>> 0;
+      let c = 0;
+      while (n) {
+        n &= n - 1;
+        c += 1;
+      }
+      return c;
+    };
+
+    const computeMomentum = (buckets: [number, number, number, number, number]): number => {
+      const pts: Array<{ x: number; y: number }> = [];
+      for (let i = 0; i < 5; i++) {
+        if (buckets[i] > 0) pts.push({ x: i, y: buckets[i] });
+      }
+      if (pts.length < 2) return 0;
+      const meanX = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+      const meanY = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+      if (meanY <= 0) return 0;
+      let num = 0;
+      let den = 0;
+      for (const p of pts) {
+        num += (p.x - meanX) * (p.y - meanY);
+        den += (p.x - meanX) ** 2;
+      }
+      if (den === 0) return 0;
+      return Math.max(-28, Math.min(35, ((num / den) * 4 / meanY) * 100));
+    };
+
+    // Merge global stores, products, daily dates, and product-store facts
+    const storeMap = new Map<string, StoreMeta>();
+    const prodMeta = new Map<string, ProductMeta>();
+    const storeDatesMap = new Map<string, Set<string>>();
+    const allDates = new Set<string>();
+
+    interface PSFact {
+      storeKey: string;
+      region: string;
+      productId: string;
+      qty: number;
+      revenue: number;
+      orders: number;
+      discount: number;
+      voidAmt: number;
+      dayMask: number;
+      bucketRev: [number, number, number, number, number];
+    }
+    const psFacts = new Map<string, PSFact>();
+
+    for (const slice of this.slices.values()) {
+      for (const st of slice.stores.values()) {
+        const ex = storeMap.get(st.storeKey);
+        if (ex) {
+          ex.revenue += st.revenue;
+          ex.quantity += st.quantity;
+          ex.orders += st.orders;
+          ex.discount += st.discount;
+          ex.voidAmount += st.voidAmount;
+          ex.lineCount += st.lineCount;
+        } else {
+          storeMap.set(st.storeKey, { ...st });
+        }
+      }
+      for (const [pid, meta] of slice.products.entries()) {
+        if (!prodMeta.has(pid)) prodMeta.set(pid, meta);
+      }
+      for (const d of slice.dailyStoreStats.values()) {
+        allDates.add(d.date);
+        let set = storeDatesMap.get(d.storeKey);
+        if (!set) {
+          set = new Set();
+          storeDatesMap.set(d.storeKey, set);
+        }
+        set.add(d.date);
+      }
+      for (const ps of slice.productStoreStats.values()) {
+        const k = `${ps.storeKey}\x1f${ps.productId}`;
+        let f = psFacts.get(k);
+        if (!f) {
+          f = {
+            storeKey: ps.storeKey,
+            region: ps.region,
+            productId: ps.productId,
+            qty: 0,
+            revenue: 0,
+            orders: 0,
+            discount: 0,
+            voidAmt: 0,
+            dayMask: 0,
+            bucketRev: [0, 0, 0, 0, 0],
+          };
+          psFacts.set(k, f);
+        }
+        f.qty += ps.qty;
+        f.revenue += ps.revenue;
+        f.orders += ps.orderCount;
+        f.discount += ps.discount;
+        f.voidAmt += ps.voidAmt;
+        f.dayMask |= ps.dayMask;
+        for (let b = 0; b < 5; b++) f.bucketRev[b] += ps.bucketRev[b];
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // MODE A: STORE ASSORTMENT ADVISOR ("By Store")
+    // ---------------------------------------------------------------------
+    if (params.mode === 'store') {
+      const candidateStores = Array.from(storeMap.values())
+        .filter((s) => !params.region || params.region === 'ALL' || s.region === params.region)
+        .sort((a, b) => b.revenue - a.revenue);
+
+      const targetStore =
+        (params.store && params.store !== 'ALL' ? storeMap.get(params.store) : undefined) ||
+        candidateStores[0];
+
+      if (!targetStore) {
+        return { mode: 'store' };
+      }
+
+      const observedDays = Math.max(
+        1,
+        storeDatesMap.get(targetStore.storeKey)?.size || allDates.size || 1,
+      );
+
+      // Compute regional average revenue per active store for every product in targetStore.region
+      const regionProdStats = new Map<
+        string,
+        { rev: number; qty: number; orders: number; stores: number }
+      >();
+      const storeProducts: PSFact[] = [];
+
+      for (const f of psFacts.values()) {
+        if (f.region === targetStore.region) {
+          const rp = regionProdStats.get(f.productId) || { rev: 0, qty: 0, orders: 0, stores: 0 };
+          rp.rev += f.revenue;
+          rp.qty += f.qty;
+          rp.orders += f.orders;
+          rp.stores += 1;
+          regionProdStats.set(f.productId, rp);
+        }
+        if (f.storeKey === targetStore.storeKey) {
+          storeProducts.push(f);
+        }
+      }
+
+      storeProducts.sort((a, b) => b.revenue - a.revenue);
+      const totalStoreProds = storeProducts.length;
+      const storeProdSet = new Set(storeProducts.map((p) => p.productId));
+
+      // Score each product in this store (0-100)
+      const scored: StoreRecommendationItem[] = storeProducts.map((f, idx) => {
+        const meta = prodMeta.get(f.productId);
+        const revSharePct = targetStore.revenue > 0 ? (f.revenue / targetStore.revenue) * 100 : 0;
+        const orderReachPct = targetStore.orders > 0 ? (f.orders / targetStore.orders) * 100 : 0;
+        const activeDays = Math.max(1, popcount32(f.dayMask));
+        const consistencyRatio = Math.min(1, activeDays / observedDays);
+        const momentumPct = computeMomentum(f.bucketRev);
+        const grossBeforeDisc = f.revenue + f.discount;
+        const discountRatePct = grossBeforeDisc > 0 ? (f.discount / grossBeforeDisc) * 100 : 0;
+        const voidRatePct =
+          f.revenue + f.voidAmt > 0 ? (f.voidAmt / (f.revenue + f.voidAmt)) * 100 : 0;
+
+        const rp = regionProdStats.get(f.productId);
+        const regionalAvgRevenue = rp && rp.stores > 0 ? rp.rev / rp.stores : f.revenue;
+
+        // 1. Velocity / Revenue Rank Score (0..35)
+        const rankPercentile =
+          totalStoreProds > 1 ? (totalStoreProds - 1 - idx) / (totalStoreProds - 1) : 1;
+        const velocityScore = rankPercentile * 35;
+
+        // 2. Customer Frequency & Daily Consistency Score (0..25)
+        const reachNorm = Math.min(1, orderReachPct / 8); // 8%+ basket reach = full credit
+        const demandScore = (reachNorm * 0.55 + consistencyRatio * 0.45) * 25;
+
+        // 3. Momentum Score (0..20)
+        const momentumNorm = Math.max(0, Math.min(1, (momentumPct + 20) / 45));
+        const momentumScore = momentumNorm * 20;
+
+        // 4. Margin & Hygiene Health Score (0..20)
+        const marginPenalty = Math.min(1, discountRatePct / 30) * 12 + Math.min(1, voidRatePct / 15) * 8;
+        const healthScore = Math.max(0, 20 - marginPenalty);
+
+        const priorityScore = Math.round(velocityScore + demandScore + momentumScore + healthScore);
+
+        return {
+          productId: f.productId,
+          productName: meta?.name || f.productId,
+          category: meta?.category || 'Uncategorized',
+          subCategory: meta?.subCategory || 'Uncategorized',
+          brand: meta?.brand || 'Unbranded',
+          unit: meta?.unit || 'Unit',
+          action: 'Protect Core Stock',
+          priorityScore,
+          storeRevenue: f.revenue,
+          storeQuantity: f.qty,
+          storeOrders: f.orders,
+          storeRevenueSharePct: revSharePct,
+          orderReachPct,
+          activeDays,
+          observedDays,
+          momentumPct,
+          discountRatePct,
+          voidRatePct,
+          regionalAvgRevenue,
+          reason: '',
+        };
+      });
+
+      const byScoreDesc = [...scored].sort((a, b) => b.priorityScore - a.priorityScore);
+      const topLimit = Math.min(25, Math.max(8, Math.ceil(totalStoreProds * 0.3)));
+      const prioritizeBuyMore: StoreRecommendationItem[] = byScoreDesc
+        .slice(0, topLimit)
+        .map((item, idx) => {
+          const isFastGrower = item.momentumPct >= 5 || item.orderReachPct >= 4 || idx < 8;
+          const action = isFastGrower ? 'Buy More (+30%)' : 'Protect Core Stock';
+          const reasons: string[] = [];
+          reasons.push(
+            `Generates ${item.storeRevenueSharePct.toFixed(2)}% of store sales across ${item.storeOrders.toLocaleString('en-IN')} orders (${item.orderReachPct.toFixed(1)}% of all bills)`,
+          );
+          if (item.activeDays >= observedDays * 0.7) {
+            reasons.push(`sells consistently on ${item.activeDays}/${item.observedDays} days`);
+          }
+          if (item.momentumPct >= 4) {
+            reasons.push(`demand grew +${item.momentumPct.toFixed(1)}% late in the period`);
+          } else if (item.regionalAvgRevenue > 0 && item.storeRevenue > item.regionalAvgRevenue * 1.15) {
+            reasons.push(
+              `outsells the ${targetStore.region} store average by ${((item.storeRevenue / item.regionalAvgRevenue - 1) * 100).toFixed(0)}%`,
+            );
+          }
+          if (item.discountRatePct <= 6 && item.voidRatePct <= 2) {
+            reasons.push('with healthy full-price realization and minimal voids');
+          }
+          return {
+            ...item,
+            action,
+            reason: `${reasons.join('; ')}. Keep priority safety stock so this anchor SKU never runs out.`,
+          };
+        });
+
+      const topIds = new Set(prioritizeBuyMore.map((p) => p.productId));
+      const dropCandidatesPool = [...scored]
+        .filter((p) => !topIds.has(p.productId))
+        .sort((a, b) => a.priorityScore - b.priorityScore);
+      const dropLimit = Math.min(25, Math.max(8, Math.ceil(totalStoreProds * 0.25)));
+
+      const dropOrReduce: StoreRecommendationItem[] = dropCandidatesPool
+        .slice(0, dropLimit)
+        .map((item) => {
+          const severeDrop =
+            item.storeOrders <= 4 ||
+            item.storeRevenueSharePct < 0.15 ||
+            item.priorityScore < 35 ||
+            item.voidRatePct >= 8;
+          const action = severeDrop ? 'Consider Dropping' : 'Reduce Order (-40%)';
+          const reasons: string[] = [];
+          reasons.push(
+            `Only ${item.storeOrders.toLocaleString('en-IN')} orders (${item.orderReachPct.toFixed(2)}% bill reach) contributing ${item.storeRevenueSharePct.toFixed(2)}% of store revenue`,
+          );
+          if (item.activeDays <= Math.max(3, Math.round(observedDays * 0.25))) {
+            reasons.push(`sat idle most of the month (sold on just ${item.activeDays}/${item.observedDays} days)`);
+          }
+          if (item.momentumPct <= -5) {
+            reasons.push(`trending down (${item.momentumPct.toFixed(1)}%)`);
+          }
+          if (item.discountRatePct >= 15) {
+            reasons.push(`required heavy ${item.discountRatePct.toFixed(1)}% discounting to move`);
+          }
+          if (item.voidRatePct >= 5) {
+            reasons.push(`elevated ${item.voidRatePct.toFixed(1)}% void/return rate`);
+          }
+          return {
+            ...item,
+            action,
+            reason: `${reasons.join('; ')}. ${severeDrop ? 'Free up shelf space and working capital for faster-turning SKUs.' : 'Trim reorder quantity to prevent slow-moving stock pileup.'}`,
+          };
+        });
+
+      // Missing regional winners not currently sold at this store
+      const regionStoreCount = candidateStores.length;
+      const introduceOpportunities: StoreRecommendationItem[] = Array.from(regionProdStats.entries())
+        .filter(([pid, rp]) => !storeProdSet.has(pid) && rp.stores >= Math.max(2, Math.floor(regionStoreCount * 0.25)))
+        .sort((a, b) => b[1].rev - a[1].rev)
+        .slice(0, 10)
+        .map(([pid, rp]) => {
+          const meta = prodMeta.get(pid);
+          const avgRev = rp.stores > 0 ? rp.rev / rp.stores : 0;
+          return {
+            productId: pid,
+            productName: meta?.name || pid,
+            category: meta?.category || 'Uncategorized',
+            subCategory: meta?.subCategory || 'Uncategorized',
+            brand: meta?.brand || 'Unbranded',
+            unit: meta?.unit || 'Unit',
+            action: 'Introduce to Store',
+            priorityScore: 78,
+            storeRevenue: 0,
+            storeQuantity: 0,
+            storeOrders: 0,
+            storeRevenueSharePct: 0,
+            orderReachPct: 0,
+            activeDays: 0,
+            observedDays,
+            momentumPct: 0,
+            discountRatePct: 0,
+            voidRatePct: 0,
+            regionalAvgRevenue: avgRev,
+            reason: `Not yet stocked at ${targetStore.storeName}, but actively sells in ${rp.stores} nearby ${targetStore.region} stores (${rp.orders.toLocaleString('en-IN')} regional orders). Strong assortment-gap candidate to trial.`,
+          };
+        });
+
+      return {
+        mode: 'store',
+        storeView: {
+          storeKey: targetStore.storeKey,
+          storeName: targetStore.storeName,
+          storeCode: targetStore.storeCode,
+          region: targetStore.region,
+          storeTotalRevenue: targetStore.revenue,
+          storeTotalOrders: targetStore.orders,
+          totalProductsInStore: totalStoreProds,
+          observedDays,
+          prioritizeBuyMore,
+          introduceOpportunities,
+          dropOrReduce,
+        },
+      };
+    }
+
+    // ---------------------------------------------------------------------
+    // MODE B: PRODUCT DISTRIBUTION ADVISOR ("By Product")
+    // ---------------------------------------------------------------------
+    // Pick target product (selected productId or top revenue product overall)
+    const prodTotals = new Map<string, { rev: number; qty: number; orders: number; stores: number }>();
+    for (const f of psFacts.values()) {
+      const ex = prodTotals.get(f.productId) || { rev: 0, qty: 0, orders: 0, stores: 0 };
+      ex.rev += f.revenue;
+      ex.qty += f.qty;
+      ex.orders += f.orders;
+      ex.stores += 1;
+      prodTotals.set(f.productId, ex);
+    }
+
+    const sortedProds = Array.from(prodTotals.entries()).sort((a, b) => b[1].rev - a[1].rev);
+    const targetProductId =
+      (params.productId && prodTotals.has(params.productId) ? params.productId : sortedProds[0]?.[0]) ||
+      '';
+
+    if (!targetProductId) {
+      return { mode: 'product' };
+    }
+
+    const meta = prodMeta.get(targetProductId);
+    const netTotals = prodTotals.get(targetProductId)!;
+    const totalNetworkRevenue = Array.from(storeMap.values()).reduce((a, s) => a + s.revenue, 0);
+    const networkAvgSharePct =
+      totalNetworkRevenue > 0 ? (netTotals.rev / totalNetworkRevenue) * 100 : 0;
+
+    // Region-level totals & SKU aggregates
+    const regionTotals = new Map<string, { rev: number; orders: number; totalStores: number }>();
+    for (const st of storeMap.values()) {
+      const rt = regionTotals.get(st.region) || { rev: 0, orders: 0, totalStores: 0 };
+      rt.rev += st.revenue;
+      rt.orders += st.orders;
+      rt.totalStores += 1;
+      regionTotals.set(st.region, rt);
+    }
+
+    const regionSkuAgg = new Map<
+      string,
+      {
+        rev: number;
+        qty: number;
+        orders: number;
+        activeStores: number;
+        bucketRev: [number, number, number, number, number];
+      }
+    >();
+    const storeSkuFact = new Map<string, PSFact>();
+
+    for (const f of psFacts.values()) {
+      if (f.productId !== targetProductId) continue;
+      storeSkuFact.set(f.storeKey, f);
+      let rs = regionSkuAgg.get(f.region);
+      if (!rs) {
+        rs = { rev: 0, qty: 0, orders: 0, activeStores: 0, bucketRev: [0, 0, 0, 0, 0] };
+        regionSkuAgg.set(f.region, rs);
+      }
+      rs.rev += f.revenue;
+      rs.qty += f.qty;
+      rs.orders += f.orders;
+      rs.activeStores += 1;
+      for (let b = 0; b < 5; b++) rs.bucketRev[b] += f.bucketRev[b];
+    }
+
+    const regions: ProductRegionAllocationItem[] = Array.from(regionTotals.entries())
+      .map(([regionName, rt]) => {
+        const rs = regionSkuAgg.get(regionName) || {
+          rev: 0,
+          qty: 0,
+          orders: 0,
+          activeStores: 0,
+          bucketRev: [0, 0, 0, 0, 0] as [number, number, number, number, number],
+        };
+        const revShareOfRegionPct = rt.rev > 0 ? (rs.rev / rt.rev) * 100 : 0;
+        const demandIndex =
+          networkAvgSharePct > 0 ? revShareOfRegionPct / networkAvgSharePct : 0;
+        const orderReachPct = rt.orders > 0 ? (rs.orders / rt.orders) * 100 : 0;
+        const coveragePct = rt.totalStores > 0 ? (rs.activeStores / rt.totalStores) * 100 : 0;
+        const momentumPct = computeMomentum(rs.bucketRev);
+
+        let action: ProductRegionAllocationItem['action'] = 'Maintain';
+        let suggestedChange = 'Hold Current Split';
+        let reason = '';
+
+        if (demandIndex >= 1.12 || (demandIndex >= 1.0 && momentumPct >= 5)) {
+          action = 'Allocate More';
+          suggestedChange = demandIndex >= 1.3 ? '+25% to +35% Stock' : '+15% to +25% Stock';
+          reason = `Over-indexes at ${demandIndex.toFixed(2)}× network demand (${revShareOfRegionPct.toFixed(2)}% of regional sales, ${orderReachPct.toFixed(1)}% bill reach across ${rs.activeStores}/${rt.totalStores} stores). Prioritizing inventory here yields the highest sell-through.`;
+        } else if (demandIndex <= 0.82 || rs.activeStores === 0) {
+          action = 'Allocate Less';
+          suggestedChange = rs.rev === 0 ? 'Keep Minimal / Trial Only' : '-20% to -35% Stock';
+          reason =
+            rs.rev === 0
+              ? `No recorded sales across ${rt.totalStores} stores in ${regionName}. Avoid bulk allocation unless running a targeted regional launch.`
+              : `Under-indexes at ${demandIndex.toFixed(2)}× network average (${revShareOfRegionPct.toFixed(2)}% share of region sales, ${orderReachPct.toFixed(1)}% bill reach). Reallocate excess inventory toward stronger regions.`;
+        } else {
+          action = 'Maintain';
+          suggestedChange = 'Keep Steady (+/-5%)';
+          reason = `Performs near network benchmark (${demandIndex.toFixed(2)}× demand index, ${coveragePct.toFixed(0)}% store coverage). Maintain current replenishment cadence and expand to unserved high-traffic outlets.`;
+        }
+
+        return {
+          region: regionName,
+          action,
+          demandIndex,
+          revenue: rs.rev,
+          quantity: rs.qty,
+          orders: rs.orders,
+          revenueShareOfRegionPct: revShareOfRegionPct,
+          orderReachPct,
+          activeStores: rs.activeStores,
+          totalStoresInRegion: rt.totalStores,
+          coveragePct,
+          momentumPct,
+          suggestedChange,
+          reason,
+        };
+      })
+      .sort((a, b) => b.demandIndex - a.demandIndex);
+
+    // Store-level allocation across all stores (or filtered region if provided)
+    const regionActionMap = new Map(regions.map((r) => [r.region, r.action]));
+    const scopedStores = Array.from(storeMap.values()).filter(
+      (s) => !params.region || params.region === 'ALL' || s.region === params.region,
+    );
+    const avgStoreTotalRevenue =
+      scopedStores.length > 0
+        ? scopedStores.reduce((a, s) => a + s.revenue, 0) / scopedStores.length
+        : 0;
+
+    const allStoreAllocations: ProductStoreAllocationItem[] = scopedStores.map((st) => {
+      const f = storeSkuFact.get(st.storeKey);
+      const rev = f?.revenue || 0;
+      const qty = f?.qty || 0;
+      const orders = f?.orders || 0;
+      const skuShareOfStorePct = st.revenue > 0 ? (rev / st.revenue) * 100 : 0;
+      const demandIndex =
+        networkAvgSharePct > 0 ? skuShareOfStorePct / networkAvgSharePct : 0;
+      const orderReachPct = st.orders > 0 ? (orders / st.orders) * 100 : 0;
+      const momentumPct = f ? computeMomentum(f.bucketRev) : 0;
+      const gross = rev + (f?.discount || 0);
+      const discountRatePct = gross > 0 ? ((f?.discount || 0) / gross) * 100 : 0;
+      const voidRatePct = rev + (f?.voidAmt || 0) > 0 ? ((f?.voidAmt || 0) / (rev + (f?.voidAmt || 0))) * 100 : 0;
+
+      if (!f) {
+        const strongRegion = regionActionMap.get(st.region) !== 'Allocate Less';
+        const isHighTraffic = st.revenue >= avgStoreTotalRevenue * 0.9;
+        if (strongRegion && isHighTraffic) {
+          return {
+            storeKey: st.storeKey,
+            storeCode: st.storeCode,
+            storeName: st.storeName,
+            region: st.region,
+            action: 'Launch Here',
+            demandIndex: 0,
+            revenue: 0,
+            quantity: 0,
+            orders: 0,
+            skuShareOfStorePct: 0,
+            orderReachPct: 0,
+            storeTotalRevenue: st.revenue,
+            momentumPct: 0,
+            discountRatePct: 0,
+            voidRatePct: 0,
+            suggestedChange: 'Introduce Starter Stock',
+            reason: `High-traffic store in ${st.region} with zero sales of this product so far — strong distribution gap opportunity given regional appetite.`,
+          };
+        }
+        return {
+          storeKey: st.storeKey,
+          storeCode: st.storeCode,
+          storeName: st.storeName,
+          region: st.region,
+          action: 'Stock Less',
+          demandIndex: 0,
+          revenue: 0,
+          quantity: 0,
+          orders: 0,
+          skuShareOfStorePct: 0,
+          orderReachPct: 0,
+          storeTotalRevenue: st.revenue,
+          momentumPct: 0,
+          discountRatePct: 0,
+          voidRatePct: 0,
+          suggestedChange: 'Do Not Over-Allocate',
+          reason: `No observed sales at this outlet; hold off on stocking until higher-demand stores are fully supplied.`,
+        };
+      }
+
+      if (demandIndex >= 1.15 || (demandIndex >= 0.95 && momentumPct >= 6)) {
+        const boost = demandIndex >= 1.45 ? '+30% to +40%' : '+15% to +25%';
+        return {
+          storeKey: st.storeKey,
+          storeCode: st.storeCode,
+          storeName: st.storeName,
+          region: st.region,
+          action: 'Stock More',
+          demandIndex,
+          revenue: rev,
+          quantity: qty,
+          orders,
+          skuShareOfStorePct,
+          orderReachPct,
+          storeTotalRevenue: st.revenue,
+          momentumPct,
+          discountRatePct,
+          voidRatePct,
+          suggestedChange: `Increase ${boost}`,
+          reason: `Pulls ${demandIndex.toFixed(2)}× network demand share (${skuShareOfStorePct.toFixed(2)}% of store revenue, ${orderReachPct.toFixed(1)}% of bills)${momentumPct >= 4 ? ` and grew +${momentumPct.toFixed(1)}% recently` : ''}. Send more stock here first.`,
+        };
+      }
+
+      if (demandIndex <= 0.7 || (demandIndex <= 0.85 && (momentumPct <= -6 || discountRatePct >= 18))) {
+        const cut = demandIndex <= 0.45 ? '-35% to -50%' : '-20% to -30%';
+        return {
+          storeKey: st.storeKey,
+          storeCode: st.storeCode,
+          storeName: st.storeName,
+          region: st.region,
+          action: 'Stock Less',
+          demandIndex,
+          revenue: rev,
+          quantity: qty,
+          orders,
+          skuShareOfStorePct,
+          orderReachPct,
+          storeTotalRevenue: st.revenue,
+          momentumPct,
+          discountRatePct,
+          voidRatePct,
+          suggestedChange: `Reduce ${cut}`,
+          reason: `Weak local pull at ${demandIndex.toFixed(2)}× network average (${orders} orders, ${skuShareOfStorePct.toFixed(2)}% of store sales)${discountRatePct >= 15 ? ` with ${discountRatePct.toFixed(1)}% discount drag` : ''}. Trim allocation and shift stock to over-indexing stores.`,
+        };
+      }
+
+      return {
+        storeKey: st.storeKey,
+        storeCode: st.storeCode,
+        storeName: st.storeName,
+        region: st.region,
+        action: 'Maintain',
+        demandIndex,
+        revenue: rev,
+        quantity: qty,
+        orders,
+        skuShareOfStorePct,
+        orderReachPct,
+        storeTotalRevenue: st.revenue,
+        momentumPct,
+        discountRatePct,
+        voidRatePct,
+        suggestedChange: 'Keep Steady',
+        reason: `Steady near-average pull (${demandIndex.toFixed(2)}× demand index, ${orderReachPct.toFixed(1)}% bill reach). Maintain current stock allocation.`,
+      };
+    });
+
+    const storesMore = allStoreAllocations
+      .filter((s) => s.action === 'Stock More' || s.action === 'Launch Here')
+      .sort((a, b) => {
+        if (a.action === 'Stock More' && b.action !== 'Stock More') return -1;
+        if (b.action === 'Stock More' && a.action !== 'Stock More') return 1;
+        return b.demandIndex !== a.demandIndex
+          ? b.demandIndex - a.demandIndex
+          : b.storeTotalRevenue - a.storeTotalRevenue;
+      })
+      .slice(0, 30);
+
+    const storesLess = allStoreAllocations
+      .filter((s) => s.action === 'Stock Less')
+      .sort((a, b) => {
+        // Active weak performers first (so user sees where stock is currently trapped), then zero-sales low-traffic stores
+        if (a.revenue > 0 && b.revenue === 0) return -1;
+        if (b.revenue > 0 && a.revenue === 0) return 1;
+        return a.demandIndex - b.demandIndex;
+      })
+      .slice(0, 30);
+
+    return {
+      mode: 'product',
+      productView: {
+        productId: targetProductId,
+        productName: meta?.name || targetProductId,
+        category: meta?.category || 'Uncategorized',
+        subCategory: meta?.subCategory || 'Uncategorized',
+        brand: meta?.brand || 'Unbranded',
+        unit: meta?.unit || 'Unit',
+        networkRevenue: netTotals.rev,
+        networkQuantity: netTotals.qty,
+        networkOrders: netTotals.orders,
+        networkAvgSharePct,
+        activeStores: netTotals.stores,
+        totalStores: storeMap.size,
+        regions,
+        storesMore,
+        storesLess,
+      },
     };
   }
 
@@ -1893,6 +2957,293 @@ class AnalyticsStore {
       categories,
       inconsistentProducts: inconsistentProducts.slice(0, 100),
       samples,
+    };
+  }
+
+  getCoverDaysRequirement(params: {
+    region?: string;
+    store?: string;
+    productId?: string;
+    coverDays?: number;
+    limit?: number;
+  }): CoverDaysRequirementResponse {
+    const coverDays = Math.round(Math.min(365, Math.max(1, params.coverDays ?? 30)));
+    const filter: ScopeFilter = { region: params.region, store: params.store };
+    const limit = Math.min(1000, Math.max(10, params.limit ?? 300));
+
+    const popcount32 = (n: number): number => {
+      let x = n >>> 0;
+      let c = 0;
+      while (x) {
+        x &= x - 1;
+        c += 1;
+      }
+      return c;
+    };
+
+    const computeBucketMomentumPct = (buckets: [number, number, number, number, number]): number => {
+      const nonZero = buckets.filter((v) => v > 0);
+      if (nonZero.length < 2) return 0;
+      const meanY = buckets.reduce((a, b) => a + b, 0) / 5;
+      if (meanY <= 0) return 0;
+      let num = 0;
+      for (let i = 0; i < 5; i++) {
+        num += (i - 2) * (buckets[i] - meanY);
+      }
+      const slopePerBucket = num / 10;
+      const rawPct = ((slopePerBucket * 4) / meanY) * 100;
+      return Math.max(-28, Math.min(35, rawPct));
+    };
+
+    const storeMap = new Map<string, StoreMeta>();
+    const prodMeta = new Map<string, ProductMeta>();
+    for (const slice of this.slices.values()) {
+      for (const st of slice.stores.values()) {
+        if (!storeMap.has(st.storeKey)) {
+          storeMap.set(st.storeKey, { ...st });
+        }
+      }
+      for (const [pid, meta] of slice.products.entries()) {
+        if (!prodMeta.has(pid)) prodMeta.set(pid, meta);
+      }
+    }
+
+    const isSingleStore = Boolean(filter.store && filter.store !== 'ALL');
+    const targetStoreMeta = isSingleStore ? storeMap.get(filter.store!) : undefined;
+    const selectedStoreKey = isSingleStore && targetStoreMeta ? targetStoreMeta.storeKey : 'ALL';
+    const selectedStoreName =
+      isSingleStore && targetStoreMeta
+        ? `${targetStoreMeta.storeName}${targetStoreMeta.storeCode ? ` (${targetStoreMeta.storeCode})` : ''}`
+        : filter.region && filter.region !== 'ALL'
+          ? `All ${filter.region} Stores`
+          : 'All Stores (Network)';
+    const selectedRegion =
+      isSingleStore && targetStoreMeta
+        ? targetStoreMeta.region
+        : filter.region && filter.region !== 'ALL'
+          ? filter.region
+          : 'ALL';
+
+    interface MergedPS {
+      storeKey: string;
+      storeName: string;
+      storeCode: string;
+      region: string;
+      productId: string;
+      revenue: number;
+      qty: number;
+      orders: number;
+      dayMask: number;
+      bucketRev: [number, number, number, number, number];
+    }
+
+    const mergedPS = new Map<string, MergedPS>();
+    const scopedDates = new Set<string>();
+
+    for (const slice of this.slices.values()) {
+      for (const d of slice.dailyStoreStats.values()) {
+        if (!matchesScope(d.region, d.storeKey, filter)) continue;
+        scopedDates.add(d.date);
+      }
+
+      for (const ps of slice.productStoreStats.values()) {
+        if (!matchesScope(ps.region, ps.storeKey, filter)) continue;
+        const key = isSingleStore ? `${ps.storeKey}\x1f${ps.productId}` : `ALL\x1f${ps.productId}`;
+        const stInfo = storeMap.get(ps.storeKey);
+        let acc = mergedPS.get(key);
+        if (!acc) {
+          acc = {
+            storeKey: isSingleStore ? ps.storeKey : 'ALL',
+            storeName: isSingleStore ? stInfo?.storeName || ps.storeKey : selectedStoreName,
+            storeCode: isSingleStore ? stInfo?.storeCode || '' : 'ALL',
+            region: isSingleStore ? ps.region : selectedRegion,
+            productId: ps.productId,
+            revenue: 0,
+            qty: 0,
+            orders: 0,
+            dayMask: 0,
+            bucketRev: [0, 0, 0, 0, 0],
+          };
+          mergedPS.set(key, acc);
+        }
+        acc.revenue += ps.revenue;
+        acc.qty += ps.qty;
+        acc.orders += ps.orderCount;
+        acc.dayMask |= ps.dayMask;
+        for (let b = 0; b < 5; b++) {
+          acc.bucketRev[b] += ps.bucketRev[b];
+        }
+      }
+    }
+
+    const sortedDates = Array.from(scopedDates).sort();
+    const observedDays = Math.max(1, sortedDates.length);
+    const minDate = sortedDates[0] || '';
+    const maxDate = sortedDates[sortedDates.length - 1] || '';
+
+    const isWeightOrVolumeUnit = (unit: string): boolean => {
+      const u = unit.toLowerCase();
+      return (
+        u.includes('kilo') ||
+        u === 'kg' ||
+        u.includes('gram') ||
+        u === 'gm' ||
+        u === 'g' ||
+        u.includes('lit') ||
+        u === 'ml' ||
+        u === 'l'
+      );
+    };
+
+    const roundOrderQty = (raw: number, unit: string): number => {
+      if (raw <= 0) return 0;
+      if (isWeightOrVolumeUnit(unit)) {
+        return Number(raw.toFixed(2));
+      }
+      return Math.ceil(raw);
+    };
+
+    const formatQtyInline = (val: number, unit: string): string => {
+      const u = unit.toLowerCase();
+      const shortU = u === 'kilogram' ? 'kg' : u === 'piece' ? 'pcs' : unit || 'units';
+      const decimals = isWeightOrVolumeUnit(unit) ? 2 : val % 1 === 0 ? 0 : 1;
+      return `${val.toFixed(decimals)} ${shortU}`;
+    };
+
+    const items: CoverDaysProductItem[] = [];
+    for (const rec of mergedPS.values()) {
+      if (rec.qty <= 0 && rec.revenue <= 0) continue;
+      const meta = prodMeta.get(rec.productId);
+      const unit = meta?.unit || 'Unit';
+      const productName = meta?.name || rec.productId;
+      const activeSellingDays = Math.max(1, Math.min(observedDays, popcount32(rec.dayMask) || 1));
+      const dailyAvgQty = rec.qty / observedDays;
+      const activeDayAvgQty = rec.qty / activeSellingDays;
+      const avgPricePerUnit = rec.qty > 0 ? rec.revenue / rec.qty : 0;
+
+      const momentumPct = computeBucketMomentumPct(rec.bucketRev);
+      const trendFactor = Math.max(0.75, Math.min(1.3, 1 + (momentumPct / 100) * 0.45));
+      const trend: ForecastTrendLabel =
+        momentumPct >= 5 ? 'Growing' : momentumPct <= -5 ? 'Softening' : 'Stable';
+
+      const baseRequiredQty = dailyAvgQty * coverDays;
+      const performanceRequiredQty = dailyAvgQty * trendFactor * coverDays;
+
+      // Variability safety buffer: steady daily items ~8-11%, intermittent/fast-growing items up to 28%
+      const activeRatio = Math.min(1, activeSellingDays / observedDays);
+      const safetyBufferPct = Math.round(
+        Math.max(8, Math.min(28, 8 + (1 - activeRatio) * 14 + (momentumPct > 10 ? 5 : 0))),
+      );
+      const safetyBufferQty = performanceRequiredQty * (safetyBufferPct / 100);
+      const recommendedOrderQty = roundOrderQty(performanceRequiredQty + safetyBufferQty, unit);
+
+      const baseStockValue = baseRequiredQty * avgPricePerUnit;
+      const estimatedStockValue = recommendedOrderQty * avgPricePerUnit;
+
+      const paceLabel =
+        trend === 'Growing'
+          ? `trending up (+${momentumPct.toFixed(1)}%)`
+          : trend === 'Softening'
+            ? `softening (${momentumPct.toFixed(1)}%)`
+            : `steady (${momentumPct >= 0 ? '+' : ''}${momentumPct.toFixed(1)}%)`;
+
+      const replenishmentNote = `Sold ${formatQtyInline(rec.qty, unit)} across ${observedDays} observed days (active on ${activeSellingDays} days, avg ${formatQtyInline(dailyAvgQty, unit)}/day) at ${rec.storeName}. Demand is ${paceLabel}, giving a ${coverDays}-day base need of ${formatQtyInline(baseRequiredQty, unit)} and a performance-adjusted need of ${formatQtyInline(performanceRequiredQty, unit)}. Adding a ${safetyBufferPct}% safety buffer (${formatQtyInline(safetyBufferQty, unit)}) for selling-day variability sets the recommended ${coverDays}-day cover quantity to ${formatQtyInline(recommendedOrderQty, unit)}.`;
+
+      items.push({
+        productId: rec.productId,
+        productName,
+        category: meta?.category || 'Uncategorized',
+        subCategory: meta?.subCategory || 'Uncategorized',
+        brand: meta?.brand || 'Unbranded',
+        unit,
+        storeKey: rec.storeKey,
+        storeName: rec.storeName,
+        storeCode: rec.storeCode,
+        region: rec.region,
+        observedDays,
+        activeSellingDays,
+        observedQuantity: rec.qty,
+        observedRevenue: rec.revenue,
+        observedOrders: rec.orders,
+        avgPricePerUnit,
+        dailyAvgQty,
+        activeDayAvgQty,
+        momentumPct,
+        trendFactor,
+        trend,
+        baseRequiredQty,
+        performanceRequiredQty,
+        safetyBufferPct,
+        safetyBufferQty,
+        recommendedOrderQty,
+        baseStockValue,
+        estimatedStockValue,
+        replenishmentNote,
+      });
+    }
+
+    items.sort((a, b) => b.estimatedStockValue - a.estimatedStockValue);
+
+    let totalBaseQty = 0;
+    let totalRecommendedQty = 0;
+    let totalEstimatedValue = 0;
+    let growingCount = 0;
+    let stableCount = 0;
+    let softeningCount = 0;
+    for (const it of items) {
+      totalBaseQty += it.baseRequiredQty;
+      totalRecommendedQty += it.recommendedOrderQty;
+      totalEstimatedValue += it.estimatedStockValue;
+      if (it.trend === 'Growing') growingCount += 1;
+      else if (it.trend === 'Softening') softeningCount += 1;
+      else stableCount += 1;
+    }
+
+    const selectedProduct =
+      (params.productId ? items.find((p) => p.productId === params.productId) : items[0]) || null;
+
+    // Build cover-days ladder comparing 7d, 15d, 30d, 45d, 60d, 90d + custom coverDays
+    const horizonLadder: CoverDaysRequirementResponse['horizonLadder'] = [];
+    if (selectedProduct) {
+      const milestoneSet = new Set<number>([7, 15, 30, 45, 60, 90, coverDays]);
+      const sortedMilestones = Array.from(milestoneSet).sort((a, b) => a - b);
+      for (const d of sortedMilestones) {
+        const bQty = selectedProduct.dailyAvgQty * d;
+        const pQty = selectedProduct.dailyAvgQty * selectedProduct.trendFactor * d;
+        const sQty = pQty * (selectedProduct.safetyBufferPct / 100);
+        const totQty = roundOrderQty(pQty + sQty, selectedProduct.unit);
+        horizonLadder.push({
+          days: d,
+          label: `${d}d`,
+          isSelected: d === coverDays,
+          baseQty: Number(bQty.toFixed(2)),
+          performanceQty: Number(pQty.toFixed(2)),
+          safetyBufferQty: Number(sQty.toFixed(2)),
+          totalRequiredQty: totQty,
+          estimatedValue: Number((totQty * selectedProduct.avgPricePerUnit).toFixed(2)),
+        });
+      }
+    }
+
+    return {
+      coverDays,
+      scopeLabel: selectedStoreName,
+      selectedStoreKey,
+      selectedStoreName,
+      selectedRegion,
+      observedDateRange: minDate ? { min: minDate, max: maxDate, days: observedDays } : null,
+      summary: {
+        totalProducts: items.length,
+        totalBaseQty,
+        totalRecommendedQty,
+        totalEstimatedValue,
+        growingCount,
+        stableCount,
+        softeningCount,
+      },
+      products: items.slice(0, limit),
+      selectedProduct,
+      horizonLadder,
     };
   }
 }

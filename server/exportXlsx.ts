@@ -25,6 +25,7 @@ export interface ListExportParams {
   discountThresholdPct?: number;
   flagScientificBarcodes?: boolean;
   issueCode?: string;
+  coverDays?: number;
 }
 
 // Neutralize spreadsheet formula injection in text cells
@@ -668,81 +669,6 @@ export async function buildListWorkbookBuffer(
       break;
     }
 
-    case 'price-discount-types': {
-      const data = analyticsStore.getPriceDiscount({ region: params.region, store: params.store });
-      addSingleListSheet(
-        wb,
-        'Discount by Promo Type',
-        ['Discount Type', 'Lines', 'Discount Amount', 'Gross Sales', 'Avg Discount %'],
-        data.byDiscountType.map((d) => [
-          d.type,
-          d.lines,
-          Number(d.discountAmount.toFixed(2)),
-          Number(d.grossSales.toFixed(2)),
-          Number(d.avgDiscountPct.toFixed(2)),
-        ]),
-      );
-      fileBase = `discount-by-promo-type-${scopeSlug}`;
-      break;
-    }
-
-    case 'price-discount-categories': {
-      const data = analyticsStore.getPriceDiscount({ region: params.region, store: params.store });
-      addSingleListSheet(
-        wb,
-        'Category Discounting',
-        ['Category', 'Gross Sales', 'Discount Amount', 'Discount Rate %', 'Void Amount'],
-        data.byCategory.map((c) => [
-          c.category,
-          Number(c.grossSales.toFixed(2)),
-          Number(c.discountAmount.toFixed(2)),
-          Number(c.discountRatePct.toFixed(2)),
-          Number(c.voidAmount.toFixed(2)),
-        ]),
-      );
-      fileBase = `category-discounting-${scopeSlug}`;
-      break;
-    }
-
-    case 'price-discount-products': {
-      const data = analyticsStore.getPriceDiscount(
-        { region: params.region, store: params.store },
-        { productLimit: 5000 },
-      );
-      addSingleListSheet(
-        wb,
-        'Highest Discounted Products',
-        [
-          'Rank',
-          'Product ID',
-          'Product Name',
-          'Category',
-          'Unit',
-          'Avg MRP',
-          'Realized Price',
-          'Gross Sales',
-          'Total Discount',
-          'Discount Rate %',
-          'Void Amount',
-        ],
-        data.mostDiscountedProducts.map((p, idx) => [
-          idx + 1,
-          p.productId,
-          p.name,
-          p.category,
-          p.unit,
-          Number(p.avgMrp.toFixed(2)),
-          Number(p.avgPricePerUnit.toFixed(2)),
-          Number(p.grossSales.toFixed(2)),
-          Number(p.discountAmount.toFixed(2)),
-          Number(p.discountRatePct.toFixed(2)),
-          Number(p.voidAmount.toFixed(2)),
-        ]),
-      );
-      fileBase = `highest-discounted-products-${scopeSlug}`;
-      break;
-    }
-
     case 'basket-bundles': {
       const data = analyticsStore.getBasketAnalysis(
         { region: params.region, store: params.store },
@@ -942,6 +868,324 @@ export async function buildListWorkbookBuffer(
       );
       const codeSlug = issueFilter ? `-${slugify(issueFilter, 24)}` : '';
       fileBase = `flagged-records${codeSlug}-${scopeSlug}`;
+      break;
+    }
+
+    case 'prediction-products': {
+      const data = analyticsStore.getPrediction({
+        region: params.region,
+        store: params.store,
+        productId: params.productId,
+        limit: params.limit || 500,
+      });
+      addSingleListSheet(
+        wb,
+        'Product Forecasts 50d & 6m',
+        [
+          'Rank',
+          'Store Name',
+          'Region',
+          'Product ID',
+          'Product Name',
+          'Category',
+          'Unit',
+          'Observed Sales',
+          'Observed Qty',
+          'Observed Orders',
+          'Trend',
+          'Momentum %',
+          '50d Forecast Sales',
+          '50d Low Sales',
+          '50d High Sales',
+          '50d Forecast Qty',
+          '6m Forecast Sales',
+          '6m Low Sales',
+          '6m High Sales',
+          '6m Forecast Qty',
+          'Confidence %',
+        ],
+        data.products.map((p, idx) => [
+          idx + 1,
+          p.storeName,
+          p.region,
+          p.productId,
+          p.productName,
+          p.category,
+          p.unit,
+          Number(p.observedRevenue.toFixed(2)),
+          Number(p.observedQuantity.toFixed(3)),
+          p.observedOrders,
+          p.trend,
+          Number(p.momentumPct.toFixed(2)),
+          Number(p.forecast50dRevenue.toFixed(2)),
+          Number(p.forecast50dRevenueLow.toFixed(2)),
+          Number(p.forecast50dRevenueHigh.toFixed(2)),
+          Number(p.forecast50dQuantity.toFixed(2)),
+          Number(p.forecast6mRevenue.toFixed(2)),
+          Number(p.forecast6mRevenueLow.toFixed(2)),
+          Number(p.forecast6mRevenueHigh.toFixed(2)),
+          Number(p.forecast6mQuantity.toFixed(2)),
+          p.confidencePct,
+        ]),
+      );
+      fileBase = `prediction-50d-6m-${slugify(data.selectedStoreName || scopeSlug)}`;
+      break;
+    }
+
+    case 'recommendation-store-buy': {
+      const data = analyticsStore.getRecommendation({
+        mode: 'store',
+        region: params.region,
+        store: params.store,
+      });
+      const sv = data.storeView;
+      const combined = sv ? [...sv.prioritizeBuyMore, ...sv.introduceOpportunities] : [];
+      addSingleListSheet(
+        wb,
+        'Store Buy More Priorities',
+        [
+          'Rank',
+          'Action',
+          'Priority Score',
+          'Product ID',
+          'Product Name',
+          'Category',
+          'Brand',
+          'Unit',
+          'Store Sales',
+          'Store Qty',
+          'Store Orders',
+          'Order Reach %',
+          'Momentum %',
+          'Regional Avg Sales',
+          'Reasoning',
+        ],
+        combined.map((item, idx) => [
+          idx + 1,
+          item.action,
+          item.priorityScore,
+          item.productId,
+          item.productName,
+          item.category,
+          item.brand,
+          item.unit,
+          Number(item.storeRevenue.toFixed(2)),
+          Number(item.storeQuantity.toFixed(3)),
+          item.storeOrders,
+          Number(item.orderReachPct.toFixed(2)),
+          Number(item.momentumPct.toFixed(2)),
+          Number(item.regionalAvgRevenue.toFixed(2)),
+          item.reason,
+        ]),
+      );
+      fileBase = `store-buy-more-${slugify(sv?.storeName || scopeSlug)}`;
+      break;
+    }
+
+    case 'recommendation-store-drop': {
+      const data = analyticsStore.getRecommendation({
+        mode: 'store',
+        region: params.region,
+        store: params.store,
+      });
+      const sv = data.storeView;
+      addSingleListSheet(
+        wb,
+        'Store Drop or Reduce',
+        [
+          'Rank',
+          'Action',
+          'Priority Score',
+          'Product ID',
+          'Product Name',
+          'Category',
+          'Brand',
+          'Unit',
+          'Store Sales',
+          'Store Qty',
+          'Store Orders',
+          'Active Days',
+          'Discount %',
+          'Void %',
+          'Momentum %',
+          'Reasoning',
+        ],
+        (sv?.dropOrReduce || []).map((item, idx) => [
+          idx + 1,
+          item.action,
+          item.priorityScore,
+          item.productId,
+          item.productName,
+          item.category,
+          item.brand,
+          item.unit,
+          Number(item.storeRevenue.toFixed(2)),
+          Number(item.storeQuantity.toFixed(3)),
+          item.storeOrders,
+          `${item.activeDays}/${item.observedDays}`,
+          Number(item.discountRatePct.toFixed(2)),
+          Number(item.voidRatePct.toFixed(2)),
+          Number(item.momentumPct.toFixed(2)),
+          item.reason,
+        ]),
+      );
+      fileBase = `store-drop-reduce-${slugify(sv?.storeName || scopeSlug)}`;
+      break;
+    }
+
+    case 'recommendation-product-regions': {
+      const data = analyticsStore.getRecommendation({
+        mode: 'product',
+        region: params.region,
+        store: params.store,
+        productId: params.productId,
+      });
+      const pv = data.productView;
+      addSingleListSheet(
+        wb,
+        'Product Region Allocation',
+        [
+          'Region',
+          'Recommendation',
+          'Suggested Change',
+          'Demand Index (x)',
+          'Sales',
+          'Quantity',
+          'Orders',
+          'Share of Region %',
+          'Order Reach %',
+          'Store Coverage',
+          'Momentum %',
+          'Reasoning',
+        ],
+        (pv?.regions || []).map((r) => [
+          r.region,
+          r.action,
+          r.suggestedChange,
+          Number(r.demandIndex.toFixed(2)),
+          Number(r.revenue.toFixed(2)),
+          Number(r.quantity.toFixed(3)),
+          r.orders,
+          Number(r.revenueShareOfRegionPct.toFixed(3)),
+          Number(r.orderReachPct.toFixed(2)),
+          `${r.activeStores}/${r.totalStoresInRegion} (${r.coveragePct.toFixed(0)}%)`,
+          Number(r.momentumPct.toFixed(2)),
+          r.reason,
+        ]),
+      );
+      fileBase = `product-region-allocation-${slugify(pv?.productName || params.productId || 'product')}`;
+      break;
+    }
+
+    case 'recommendation-product-stores': {
+      const data = analyticsStore.getRecommendation({
+        mode: 'product',
+        region: params.region,
+        store: params.store,
+        productId: params.productId,
+      });
+      const pv = data.productView;
+      const rows = pv ? [...pv.storesMore, ...pv.storesLess] : [];
+      addSingleListSheet(
+        wb,
+        'Product Store Allocation',
+        [
+          'Store Name',
+          'Store Code',
+          'Region',
+          'Recommendation',
+          'Suggested Change',
+          'Demand Index (x)',
+          'Product Sales',
+          'Product Qty',
+          'Product Orders',
+          'Share of Store %',
+          'Order Reach %',
+          'Store Total Sales',
+          'Momentum %',
+          'Reasoning',
+        ],
+        rows.map((s) => [
+          s.storeName,
+          s.storeCode,
+          s.region,
+          s.action,
+          s.suggestedChange,
+          Number(s.demandIndex.toFixed(2)),
+          Number(s.revenue.toFixed(2)),
+          Number(s.quantity.toFixed(3)),
+          s.orders,
+          Number(s.skuShareOfStorePct.toFixed(3)),
+          Number(s.orderReachPct.toFixed(2)),
+          Number(s.storeTotalRevenue.toFixed(2)),
+          Number(s.momentumPct.toFixed(2)),
+          s.reason,
+        ]),
+      );
+      fileBase = `product-store-allocation-${slugify(pv?.productName || params.productId || 'product')}`;
+      break;
+    }
+
+    case 'cover-days-requirement': {
+      const coverDays = Math.round(Math.min(365, Math.max(1, params.coverDays ?? 30)));
+      const data = analyticsStore.getCoverDaysRequirement({
+        region: params.region,
+        store: params.store,
+        productId: params.productId,
+        coverDays,
+        limit: params.limit || 1000,
+      });
+      addSingleListSheet(
+        wb,
+        `Cover Days Req (${coverDays}d)`,
+        [
+          'Rank',
+          'Store Name',
+          'Region',
+          'Product ID',
+          'Product Name',
+          'Category',
+          'Unit',
+          'Observed Days',
+          'Active Selling Days',
+          'Observed Qty',
+          'Daily Avg Qty',
+          'Trend',
+          'Momentum %',
+          `Base Qty (${coverDays}d)`,
+          `Perf-Adjusted Qty (${coverDays}d)`,
+          'Safety Buffer %',
+          'Safety Buffer Qty',
+          `Recommended Order Qty (${coverDays}d)`,
+          'Avg Unit Price',
+          'Est. Stock Value',
+          'Replenishment Note',
+        ],
+        data.products.map((p, idx) => [
+          idx + 1,
+          p.storeName,
+          p.region,
+          p.productId,
+          p.productName,
+          p.category,
+          p.unit,
+          p.observedDays,
+          p.activeSellingDays,
+          Number(p.observedQuantity.toFixed(3)),
+          Number(p.dailyAvgQty.toFixed(3)),
+          p.trend,
+          Number(p.momentumPct.toFixed(2)),
+          Number(p.baseRequiredQty.toFixed(2)),
+          Number(p.performanceRequiredQty.toFixed(2)),
+          p.safetyBufferPct,
+          Number(p.safetyBufferQty.toFixed(2)),
+          p.recommendedOrderQty,
+          Number(p.avgPricePerUnit.toFixed(2)),
+          Number(p.estimatedStockValue.toFixed(2)),
+          p.replenishmentNote,
+        ]),
+      );
+      fileBase = `cover-days-${coverDays}d-${slugify(data.selectedStoreName || scopeSlug)}`;
       break;
     }
   }

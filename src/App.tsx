@@ -3,6 +3,8 @@ import {
   BarChart3,
   Box,
   CalendarClock,
+  CalendarRange,
+  Compass,
   FileCode2,
   Info,
   MapPin,
@@ -13,8 +15,8 @@ import {
   ShieldCheck,
   ShoppingCart,
   Store,
-  Tag,
   Target,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import type {
@@ -41,9 +43,11 @@ import {
 import {
   BasketBundlesModule,
   DataChecksModule,
-  PriceDiscountModule,
   TimingAnalysisModule,
 } from './components/PriceBasketTimingChecksModules.tsx';
+import { PredictionModule } from './components/PredictionModule.tsx';
+import { RecommendationModule } from './components/RecommendationModule.tsx';
+import { CoverDaysModule } from './components/CoverDaysModule.tsx';
 
 const SIDEBAR_MODULES: Array<{
   id: ModuleId;
@@ -56,10 +60,12 @@ const SIDEBAR_MODULES: Array<{
   { id: 'product-concentration', label: 'Product Concentration', icon: Target },
   { id: 'product-comparison', label: 'Product Assessment Comparison', icon: Scale },
   { id: 'top-of-store', label: 'Top of Each Store', icon: Store },
-  { id: 'price-discount', label: 'Price & Discount Analysis', icon: Tag },
   { id: 'bundles-basket', label: 'Product Bundles & Basket Analysis', icon: ShoppingCart },
   { id: 'timing-analysis', label: 'Timing Analysis (Patterns)', icon: CalendarClock },
   { id: 'data-checks', label: 'Product Data Checks', icon: ShieldCheck },
+  { id: 'prediction', label: 'Prediction (50d & 6m)', icon: TrendingUp },
+  { id: 'recommendation', label: 'Recommendation', icon: Compass },
+  { id: 'cover-days', label: 'Cover Days Requirement', icon: CalendarRange },
 ];
 
 const MODULE_TITLES: Record<ModuleId, string> = {
@@ -70,10 +76,12 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   'product-concentration': 'Product Concentration',
   'product-comparison': 'Product Assessment Comparison',
   'top-of-store': 'Top of Each Store',
-  'price-discount': 'Price & Discount Analysis',
   'bundles-basket': 'Product Bundles & Basket Analysis',
   'timing-analysis': 'Timing Analysis (Patterns)',
   'data-checks': 'Product Data Checks',
+  prediction: 'Prediction (50-Day & 6-Month Forecast)',
+  recommendation: 'Recommendation (Store & Product Plan)',
+  'cover-days': 'Cover Days Requirement',
 };
 
 const MAX_CLIENT_FILE_BYTES = 250 * 1024 * 1024;
@@ -672,14 +680,6 @@ export default function App() {
             />
           )}
 
-          {activeModule === 'price-discount' && hasData && (
-            <PriceDiscountModule
-              region={region}
-              store={store}
-              currencySymbol={settings.currencySymbol}
-            />
-          )}
-
           {activeModule === 'bundles-basket' && hasData && (
             <BasketBundlesModule
               region={region}
@@ -702,6 +702,36 @@ export default function App() {
               store={store}
               settings={settings}
               currencySymbol={settings.currencySymbol}
+            />
+          )}
+
+          {activeModule === 'prediction' && hasData && overview && (
+            <PredictionModule
+              overview={overview}
+              region={region}
+              store={store}
+              currencySymbol={settings.currencySymbol}
+              initialProductId={focusedProductId}
+            />
+          )}
+
+          {activeModule === 'recommendation' && hasData && overview && (
+            <RecommendationModule
+              overview={overview}
+              region={region}
+              store={store}
+              currencySymbol={settings.currencySymbol}
+              initialProductId={focusedProductId}
+            />
+          )}
+
+          {activeModule === 'cover-days' && hasData && overview && (
+            <CoverDaysModule
+              overview={overview}
+              region={region}
+              store={store}
+              currencySymbol={settings.currencySymbol}
+              initialProductId={focusedProductId}
             />
           )}
         </main>

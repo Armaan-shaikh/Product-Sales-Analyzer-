@@ -380,6 +380,8 @@ export class SliceBuilder {
         voidLines: 0,
         orderCount: 0,
         lineCount: 0,
+        dayMask: 0,
+        bucketRev: [0, 0, 0, 0, 0],
       };
       this.productStoreStats.set(psKey, ps);
     }
@@ -394,6 +396,14 @@ export class SliceBuilder {
       ps.voidAmt += voidAmt;
     }
     ps.lineCount += 1;
+    if (date.length >= 10) {
+      const dom = Number(date.slice(8, 10));
+      if (dom >= 1 && dom <= 31) {
+        ps.dayMask |= 1 << (dom - 1);
+        const bucketIdx = Math.min(4, Math.floor((dom - 1) / 6));
+        ps.bucketRev[bucketIdx] += row.grossSale;
+      }
+    }
 
     // --- Date & Timing ---
     let weekdayIndex: number | null = null;

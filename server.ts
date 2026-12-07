@@ -5,6 +5,7 @@ import express from 'express';
 import multer from 'multer';
 import { createServer as createViteServer } from 'vite';
 import type { ExportListId } from './src/types/pio.ts';
+import { buildTechSpecsPptxBuffer } from './server/exportPptx.ts';
 import { buildListWorkbookBuffer } from './server/exportXlsx.ts';
 import { jobManager, UPLOAD_DIR } from './server/ingest.ts';
 import { enqueueSampleDatasetJob } from './server/sampleData.ts';
@@ -81,9 +82,6 @@ const VALID_EXPORT_LISTS = new Set<string>([
   'comparison-locations',
   'top-of-store-top',
   'top-of-store-bottom',
-  'price-discount-types',
-  'price-discount-categories',
-  'price-discount-products',
   'basket-bundles',
   'basket-pairs',
   'timing-by-date',
@@ -91,6 +89,12 @@ const VALID_EXPORT_LISTS = new Set<string>([
   'timing-by-hour',
   'data-checks-inconsistent',
   'data-checks-flagged',
+  'prediction-products',
+  'recommendation-store-buy',
+  'recommendation-store-drop',
+  'recommendation-product-regions',
+  'recommendation-product-stores',
+  'cover-days-requirement',
 ]);
 
 function qStr(val: unknown): string | undefined {
@@ -381,6 +385,7 @@ async function startServer() {
         discountThresholdPct: qNum(req.query.discountThresholdPct, 25, 1, 95),
         flagScientificBarcodes: qStr(req.query.flagScientificBarcodes) !== 'false',
         issueCode: qStr(req.query.issueCode),
+        coverDays: qNum(req.query.coverDays, 30, 1, 365),
       });
 
       res.setHeader(
@@ -392,6 +397,22 @@ async function startServer() {
       res.send(buffer);
     } catch {
       res.status(500).json({ error: 'Failed to generate Excel list export.' });
+    }
+  });
+
+  // --- Technical Architecture, Tools, APIs & Formulas PowerPoint (.pptx) Export ---
+  app.get('/api/export/tech-specs-pptx', async (_req, res) => {
+    try {
+      const { buffer, fileName } = await buildTechSpecsPptxBuffer();
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      );
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.setHeader('Content-Length', String(buffer.length));
+      res.send(buffer);
+    } catch {
+      res.status(500).json({ error: 'Failed to generate PowerPoint presentation.' });
     }
   });
 
@@ -501,11 +522,37 @@ async function startServer() {
     );
   });
 
-  app.get('/api/analytics/price-discount', (req, res) => {
+  app.get('/api/analytics/prediction', (req, res) => {
     res.json(
-      analyticsStore.getPriceDiscount({
+      analyticsStore.getPrediction({
         region: qStr(req.query.region),
         store: qStr(req.query.store),
+        productId: qStr(req.query.productId),
+        limit: qNum(req.query.limit, 150, 10, 500),
+      }),
+    );
+  });
+
+  app.get('/api/analytics/recommendation', (req, res) => {
+    const mode = qStr(req.query.mode) === 'product' ? 'product' : 'store';
+    res.json(
+      analyticsStore.getRecommendation({
+        mode,
+        region: qStr(req.query.region),
+        store: qStr(req.query.store),
+        productId: qStr(req.query.productId),
+      }),
+    );
+  });
+
+  app.get('/api/analytics/cover-days', (req, res) => {
+    res.json(
+      analyticsStore.getCoverDaysRequirement({
+        region: qStr(req.query.region),
+        store: qStr(req.query.store),
+        productId: qStr(req.query.productId),
+        coverDays: qNum(req.query.coverDays, 30, 1, 365),
+        limit: qNum(req.query.limit, 300, 10, 1000),
       }),
     );
   });

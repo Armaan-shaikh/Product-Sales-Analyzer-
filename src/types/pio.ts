@@ -6,10 +6,12 @@ export type ModuleId =
   | 'product-concentration'
   | 'product-comparison'
   | 'top-of-store'
-  | 'price-discount'
   | 'bundles-basket'
   | 'timing-analysis'
-  | 'data-checks';
+  | 'data-checks'
+  | 'prediction'
+  | 'recommendation'
+  | 'cover-days';
 
 export interface SchemaValidationResult {
   matchedColumns: string[];
@@ -321,47 +323,250 @@ export interface TopOfStoreResponse {
   bottomProducts: ProductListItem[];
 }
 
-export interface PriceDiscountResponse {
+export type ForecastTrendLabel = 'Growing' | 'Stable' | 'Softening';
+export type ForecastConfidenceLabel = 'High' | 'Moderate' | 'Directional';
+
+export interface ProductStoreForecastItem {
+  productId: string;
+  productName: string;
+  category: string;
+  subCategory: string;
+  brand: string;
+  unit: string;
+  storeKey: string;
+  storeName: string;
+  storeCode: string;
+  region: string;
+  observedDays: number;
+  activeSellingDays: number;
+  observedRevenue: number;
+  observedQuantity: number;
+  observedOrders: number;
+  avgPricePerUnit: number;
+  dailyBaselineRevenue: number;
+  dailyBaselineQuantity: number;
+  momentumPct: number;
+  forecast50dRevenue: number;
+  forecast50dRevenueLow: number;
+  forecast50dRevenueHigh: number;
+  forecast50dQuantity: number;
+  forecast50dOrders: number;
+  forecast6mRevenue: number;
+  forecast6mRevenueLow: number;
+  forecast6mRevenueHigh: number;
+  forecast6mQuantity: number;
+  forecast6mOrders: number;
+  trend: ForecastTrendLabel;
+  confidenceLabel: ForecastConfidenceLabel;
+  confidencePct: number;
+}
+
+export interface PredictionExplanation {
+  what: string;
+  why: string;
+  when: string;
+  how: string;
+  whatWill: string;
+}
+
+export interface PredictionResponse {
+  scopeLabel: string;
+  selectedStoreKey: string;
+  selectedStoreName: string;
+  selectedRegion: string;
+  observedDateRange: { min: string; max: string; days: number } | null;
   summary: {
-    grossRevenue: number;
-    totalDiscount: number;
-    overallDiscountRatePct: number;
-    discountedLineSharePct: number;
-    avgMrpRealizationPct: number;
-    voidAmount: number;
-    voidLineCount: number;
+    totalProductsForecasted: number;
+    growingCount: number;
+    stableCount: number;
+    softeningCount: number;
+    total50dRevenue: number;
+    total6mRevenue: number;
+    avgConfidencePct: number;
   };
-  byDiscountType: Array<{
-    type: string;
-    lines: number;
-    discountAmount: number;
-    grossSales: number;
-    avgDiscountPct: number;
+  products: ProductStoreForecastItem[];
+  selectedProduct: ProductStoreForecastItem | null;
+  series50Days: Array<{
+    date: string;
+    label: string;
+    phase: 'historical' | 'forecast';
+    historicalRevenue: number | null;
+    forecastRevenue: number | null;
+    lowRevenue: number | null;
+    highRevenue: number | null;
+    historicalQuantity: number | null;
+    forecastQuantity: number | null;
+    lowQuantity: number | null;
+    highQuantity: number | null;
   }>;
-  byCategory: Array<{
-    category: string;
-    grossSales: number;
-    discountAmount: number;
-    discountRatePct: number;
-    voidAmount: number;
-  }>;
-  byPaymentMode: Array<{
-    mode: string;
-    lines: number;
+  series6Months: Array<{
+    monthKey: string;
+    label: string;
+    phase: 'observed' | 'forecast';
     revenue: number;
-    sharePct: number;
+    revenueLow: number;
+    revenueHigh: number;
+    quantity: number;
+    quantityLow: number;
+    quantityHigh: number;
+    orders: number;
   }>;
-  mostDiscountedProducts: Array<{
+  explanation: PredictionExplanation | null;
+}
+
+export interface StoreRecommendationItem {
+  productId: string;
+  productName: string;
+  category: string;
+  subCategory: string;
+  brand: string;
+  unit: string;
+  action: 'Buy More (+30%)' | 'Protect Core Stock' | 'Introduce to Store' | 'Consider Dropping' | 'Reduce Order (-40%)';
+  priorityScore: number;
+  storeRevenue: number;
+  storeQuantity: number;
+  storeOrders: number;
+  storeRevenueSharePct: number;
+  orderReachPct: number;
+  activeDays: number;
+  observedDays: number;
+  momentumPct: number;
+  discountRatePct: number;
+  voidRatePct: number;
+  regionalAvgRevenue: number;
+  reason: string;
+}
+
+export interface ProductRegionAllocationItem {
+  region: string;
+  action: 'Allocate More' | 'Maintain' | 'Allocate Less';
+  demandIndex: number;
+  revenue: number;
+  quantity: number;
+  orders: number;
+  revenueShareOfRegionPct: number;
+  orderReachPct: number;
+  activeStores: number;
+  totalStoresInRegion: number;
+  coveragePct: number;
+  momentumPct: number;
+  suggestedChange: string;
+  reason: string;
+}
+
+export interface ProductStoreAllocationItem {
+  storeKey: string;
+  storeCode: string;
+  storeName: string;
+  region: string;
+  action: 'Stock More' | 'Launch Here' | 'Maintain' | 'Stock Less';
+  demandIndex: number;
+  revenue: number;
+  quantity: number;
+  orders: number;
+  skuShareOfStorePct: number;
+  orderReachPct: number;
+  storeTotalRevenue: number;
+  momentumPct: number;
+  discountRatePct: number;
+  voidRatePct: number;
+  suggestedChange: string;
+  reason: string;
+}
+
+export interface RecommendationResponse {
+  mode: 'store' | 'product';
+  storeView?: {
+    storeKey: string;
+    storeName: string;
+    storeCode: string;
+    region: string;
+    storeTotalRevenue: number;
+    storeTotalOrders: number;
+    totalProductsInStore: number;
+    observedDays: number;
+    prioritizeBuyMore: StoreRecommendationItem[];
+    introduceOpportunities: StoreRecommendationItem[];
+    dropOrReduce: StoreRecommendationItem[];
+  };
+  productView?: {
     productId: string;
-    name: string;
+    productName: string;
     category: string;
+    subCategory: string;
+    brand: string;
     unit: string;
-    avgMrp: number;
-    avgPricePerUnit: number;
-    grossSales: number;
-    discountAmount: number;
-    discountRatePct: number;
-    voidAmount: number;
+    networkRevenue: number;
+    networkQuantity: number;
+    networkOrders: number;
+    networkAvgSharePct: number;
+    activeStores: number;
+    totalStores: number;
+    regions: ProductRegionAllocationItem[];
+    storesMore: ProductStoreAllocationItem[];
+    storesLess: ProductStoreAllocationItem[];
+  };
+}
+
+export interface CoverDaysProductItem {
+  productId: string;
+  productName: string;
+  category: string;
+  subCategory: string;
+  brand: string;
+  unit: string;
+  storeKey: string;
+  storeName: string;
+  storeCode: string;
+  region: string;
+  observedDays: number;
+  activeSellingDays: number;
+  observedQuantity: number;
+  observedRevenue: number;
+  observedOrders: number;
+  avgPricePerUnit: number;
+  dailyAvgQty: number;
+  activeDayAvgQty: number;
+  momentumPct: number;
+  trendFactor: number;
+  trend: ForecastTrendLabel;
+  baseRequiredQty: number;
+  performanceRequiredQty: number;
+  safetyBufferPct: number;
+  safetyBufferQty: number;
+  recommendedOrderQty: number;
+  baseStockValue: number;
+  estimatedStockValue: number;
+  replenishmentNote: string;
+}
+
+export interface CoverDaysRequirementResponse {
+  coverDays: number;
+  scopeLabel: string;
+  selectedStoreKey: string;
+  selectedStoreName: string;
+  selectedRegion: string;
+  observedDateRange: { min: string; max: string; days: number } | null;
+  summary: {
+    totalProducts: number;
+    totalBaseQty: number;
+    totalRecommendedQty: number;
+    totalEstimatedValue: number;
+    growingCount: number;
+    stableCount: number;
+    softeningCount: number;
+  };
+  products: CoverDaysProductItem[];
+  selectedProduct: CoverDaysProductItem | null;
+  horizonLadder: Array<{
+    days: number;
+    label: string;
+    isSelected: boolean;
+    baseQty: number;
+    performanceQty: number;
+    safetyBufferQty: number;
+    totalRequiredQty: number;
+    estimatedValue: number;
   }>;
 }
 
@@ -499,14 +704,17 @@ export type ExportListId =
   | 'comparison-locations'
   | 'top-of-store-top'
   | 'top-of-store-bottom'
-  | 'price-discount-types'
-  | 'price-discount-categories'
-  | 'price-discount-products'
   | 'basket-bundles'
   | 'basket-pairs'
   | 'timing-by-date'
   | 'timing-by-weekday'
   | 'timing-by-hour'
   | 'data-checks-inconsistent'
-  | 'data-checks-flagged';
+  | 'data-checks-flagged'
+  | 'prediction-products'
+  | 'recommendation-store-buy'
+  | 'recommendation-store-drop'
+  | 'recommendation-product-regions'
+  | 'recommendation-product-stores'
+  | 'cover-days-requirement';
 
