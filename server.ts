@@ -13,7 +13,7 @@ import { analyticsStore } from './server/store.ts';
 
 const PORT = 3000;
 const ALLOWED_EXTS = new Set(['.csv', '.xlsx']);
-const MAX_FILE_SIZE_BYTES = 250 * 1024 * 1024; // 250 MB per regional file (easily handles 50MB+ files)
+const MAX_FILE_SIZE_BYTES = 300 * 1024 * 1024; // 300 MB per regional file (easily handles 50MB+ files)
 const CHUNK_SIZE_BYTES = 4 * 1024 * 1024; // 4 MB chunks safely stay below 32 MB proxy limits
 
 interface ChunkUploadSession {
@@ -153,7 +153,7 @@ async function startServer() {
     });
   });
 
-  // --- Chunked Binary Upload Pipeline (handles 50 MB - 250 MB files reliably past proxy limits) ---
+  // --- Chunked Binary Upload Pipeline (handles 50 MB - 300 MB files reliably past proxy limits) ---
   app.post('/api/upload/init', async (req, res) => {
     const fileName = qStr(req.body?.fileName);
     const totalSizeBytes = Number(req.body?.totalSizeBytes);

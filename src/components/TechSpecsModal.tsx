@@ -251,7 +251,7 @@ export function TechSpecsModal({ open, onClose }: TechSpecsModalProps) {
                       Streaming + In-Memory
                     </div>
                     <div className="text-xs text-[#5E5C56] mt-0.5">
-                      Up to 250 MB/file via 4 MB chunks
+                      Up to 300 MB/file via 4 MB chunks
                     </div>
                   </div>
                   <div className="pt-3 sm:pt-0 sm:pl-4">

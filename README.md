@@ -32,7 +32,7 @@
 
 ## 📌 Executive Summary
 
-**PIO Analyser** transforms large regional retail order-line exports (up to **250 MB per file**) into instant, filterable executive intelligence across **11 specialized analytical domains**. Built as a single-server TypeScript monorepo with an in-memory pre-aggregated index engine, it delivers sub-50ms scoped queries, interactive SVG visualizations, 24 styled Excel (`.xlsx`) exports, and 14 automated data-quality checks — with **zero cloud login, zero external database, and zero paid API calls**.
+**PIO Analyser** transforms large regional retail order-line exports (up to **300 MB per file**) into instant, filterable executive intelligence across **11 specialized analytical domains**. Built as a single-server TypeScript monorepo with an in-memory pre-aggregated index engine, it delivers sub-50ms scoped queries, interactive SVG visualizations, 24 styled Excel (`.xlsx`) exports, and 14 automated data-quality checks — with **zero cloud login, zero external database, and zero paid API calls**.
 
 ```text
 +---------------------------------------------------------------------------------------------------+
@@ -117,7 +117,7 @@ cd Product-Sales-Analyzer-
 
 | # | Module | Key Capabilities |
 |---|---|---|
-| `01` | **Import Data** | Streaming `.csv`/`.xlsx` upload (up to 250 MB/file, 4 MB binary chunks), SHA-256 deduplication, 34-column regex mapper |
+| `01` | **Import Data** | Streaming `.csv`/`.xlsx` upload (up to 300 MB/file, 4 MB binary chunks), SHA-256 deduplication, 34-column regex mapper |
 | `02` | **Product Info** | Single-SKU deep dive, percentile rank, store coverage %, top/bottom outlets, daily SKU trend |
 | `03` | **Product Sales** | Ranked product sales table, daily sales & order time series, regional AOV comparison |
 | `04` | **Product Contribution** | Revenue & quantity contribution shares across categories, sub-categories, and SKUs |
@@ -149,7 +149,7 @@ cd Product-Sales-Analyzer-
 
 | Group | Endpoints | Notes |
 |---|---|---|
-| **System & Upload** | `GET /api/health` · `POST /api/upload` · `POST /api/upload/init` · `POST /api/upload/chunk` · `POST /api/upload/complete` · `POST /api/upload/abort` | Multipart `<= 4 MB`, sequential binary chunks up to `250 MB/file` |
+| **System & Upload** | `GET /api/health` · `POST /api/upload` · `POST /api/upload/init` · `POST /api/upload/chunk` · `POST /api/upload/complete` · `POST /api/upload/abort` | Multipart `<= 4 MB`, sequential binary chunks up to `300 MB/file` |
 | **Workspace & Jobs** | `POST /api/sample` · `GET /api/jobs` · `GET /api/jobs/:jobId` · `GET /api/overview` · `DELETE /api/files/:fileId` · `POST /api/reset` | Async background job polling + regional/store scope filtering |
 | **Analytics Modules** | `GET /api/products` · `GET /api/products/:productId` · `GET /api/analytics/sales` · `GET /api/analytics/contribution` · `GET /api/analytics/concentration` · `GET /api/analytics/comparison` · `GET /api/analytics/top-of-store` · `GET /api/analytics/price-discount` · `GET /api/analytics/basket` · `GET /api/analytics/timing` · `GET /api/analytics/data-checks` | Pre-aggregated in-memory queries |
 | **Exports** | `GET /api/export/xlsx` · `GET /api/analytics/data-checks/export` | 24 styled Excel workbook list IDs + formula-safe CSV |

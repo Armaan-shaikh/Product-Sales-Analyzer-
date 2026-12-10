@@ -209,7 +209,7 @@ export function ImportModule({
             Drag &amp; Drop the Data
           </h2>
           <p className="text-sm text-[#5E5C56] mt-1.5">
-            or click to browse regional PIO files (.csv, .xlsx — handles 50 MB+ files up to 250 MB via chunked upload &amp; async backend jobs)
+            or click to browse regional PIO files (.csv, .xlsx — handles 50 MB+ files up to 300 MB via chunked upload &amp; async backend jobs)
           </p>
 
           <div

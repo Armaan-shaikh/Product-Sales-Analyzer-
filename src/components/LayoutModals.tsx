@@ -269,7 +269,7 @@ export function InfoModal({ open, onClose }: InfoModalProps) {
             </h3>
             <p>
               Upload one or more regional PIO exports (.csv or .xlsx) — handles 50 MB+ files up to
-              250 MB per file via 4 MB chunked streaming uploads and asynchronous backend jobs so
+              300 MB per file via 4 MB chunked streaming uploads and asynchronous backend jobs so
               103+ stores and 5,000+ products are indexed without freezing your browser. Each upload
               computes a SHA-256 signature to catch duplicate uploads, validates column alignment
               against your first loaded file, and every analysis module supports direct Excel

@@ -84,7 +84,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   'cover-days': 'Cover Days Requirement',
 };
 
-const MAX_CLIENT_FILE_BYTES = 250 * 1024 * 1024;
+const MAX_CLIENT_FILE_BYTES = 300 * 1024 * 1024;
 const CHUNK_THRESHOLD_BYTES = 4 * 1024 * 1024;
 
 function PioHexLogo() {
@@ -285,7 +285,7 @@ export default function App() {
     const oversized = files.find((f) => f.size > MAX_CLIENT_FILE_BYTES);
     if (oversized) {
       setUploadError(
-        `"${oversized.name}" exceeds the 250 MB per-file limit.`,
+        `"${oversized.name}" exceeds the 300 MB per-file limit.`,
       );
       return;
     }

@@ -396,7 +396,7 @@ export async function buildTechSpecsPptxBuffer(): Promise<{
         accent: C.amber,
         items: [
           `server.ts hosts ${API_ENDPOINTS.length} REST endpoints + Vite dev middleware (or static dist/ in prod)`,
-          'Multer disk storage (<= 12 files, max 250 MB/file) + chunked raw octet-stream endpoints',
+          'Multer disk storage (<= 12 files, max 300 MB/file) + chunked raw octet-stream endpoints',
           'Async JobManager queues non-blocking background parsing via setImmediate',
           'Input clamping & validation on all numeric, scope, and export query params',
           'ExcelJS (.xlsx), PptxGenJS (.pptx), and sanitized CSV export pipelines',
@@ -489,7 +489,7 @@ export async function buildTechSpecsPptxBuffer(): Promise<{
     });
 
     const steps = [
-      '1. Upload\nCSV/XLSX (<=250 MB)\n4 MB Binary Chunks',
+      '1. Upload\nCSV/XLSX (<=300 MB)\n4 MB Binary Chunks',
       '2. Validate\nSHA-256 Dedupe\n34-Col Header Match',
       '3. Stream Parse\n256 KB Buffer\nYield / 5,000 Rows',
       '4. Index & Audit\n9 Map Indexes +\n14 Quality Rules',
@@ -1204,7 +1204,7 @@ export async function buildTechSpecsPptxBuffer(): Promise<{
         rows: [
           ['CSV / XLSX Formula Injection Guard', 'Text cells starting with =, +, -, @, \\t, or \\r are prefixed with a single quote (\') before writing.'],
           ['Path Traversal Prevention', 'All uploaded temp files are resolved and verified against UPLOAD_DIR + path.sep before read/write/unlink.'],
-          ['Strict File Extension & Size Gates', 'Only .csv and .xlsx extensions allowed; hard server cap of 250 MB per file and 10 MB per binary chunk.'],
+          ['Strict File Extension & Size Gates', 'Only .csv and .xlsx extensions allowed; hard server cap of 300 MB per file and 10 MB per binary chunk.'],
           ['Zero Secret / Credential Exposure', 'No external API keys required; all analytics execute locally on server-side session memory.'],
           ['Automatic Temp File Cleanup', 'Temp uploads are unlinked in finally{} after parsing; abandoned chunk sessions auto-expire after 30 minutes.'],
         ],
