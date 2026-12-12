@@ -259,6 +259,15 @@ function matchesScope(region: string, storeKey: string, filter: ScopeFilter): bo
 
 class AnalyticsStore {
   private slices = new Map<string, DatasetSlice>();
+  private dataVersion = 0;
+  private demandIndexCache: {
+    version: number;
+    value: ReturnType<AnalyticsStore['computeStoreProductDemandIndex']>;
+  } | null = null;
+
+  getDataVersion(): number {
+    return this.dataVersion;
+  }
 
   getBaselineHeaders(): string[] | null {
     const first = this.slices.values().next().value as DatasetSlice | undefined;
@@ -285,14 +294,23 @@ class AnalyticsStore {
 
   addSlice(slice: DatasetSlice): void {
     this.slices.set(slice.summary.fileId, slice);
+    this.dataVersion += 1;
+    this.demandIndexCache = null;
   }
 
   removeFile(fileId: string): boolean {
-    return this.slices.delete(fileId);
+    const deleted = this.slices.delete(fileId);
+    if (deleted) {
+      this.dataVersion += 1;
+      this.demandIndexCache = null;
+    }
+    return deleted;
   }
 
   reset(): void {
     this.slices.clear();
+    this.dataVersion += 1;
+    this.demandIndexCache = null;
   }
 
   hasData(): boolean {
@@ -3130,7 +3148,7 @@ class AnalyticsStore {
       const performanceRequiredQty = dailyAvgQty * trendFactor * coverDays;
 
       // Variability safety buffer: steady daily items ~8-11%, intermittent/fast-growing items up to 28%
-      const activeRatio = Math.min(1, activeSellingDays / observedDays);
+      const activeRatio = Math.min(1, activeSellingDays / Math.max(1, Math.min(31, observedDays)));
       const safetyBufferPct = Math.round(
         Math.max(8, Math.min(28, 8 + (1 - activeRatio) * 14 + (momentumPct > 10 ? 5 : 0))),
       );
@@ -3244,6 +3262,219 @@ class AnalyticsStore {
       products: items.slice(0, limit),
       selectedProduct,
       horizonLadder,
+    };
+  }
+
+  getStoreProductDemandIndex() {
+    if (this.demandIndexCache && this.demandIndexCache.version === this.dataVersion) {
+      return this.demandIndexCache.value;
+    }
+    const value = this.computeStoreProductDemandIndex();
+    this.demandIndexCache = { version: this.dataVersion, value };
+    return value;
+  }
+
+  private computeStoreProductDemandIndex(): {
+    hasData: boolean;
+    pioDateRange: { min: string; max: string; days: number } | null;
+    stores: Map<string, StoreMeta>;
+    storeObservedDays: Map<string, number>;
+    products: Map<string, ProductMeta>;
+    demand: Map<
+      string,
+      {
+        storeKey: string;
+        storeCode: string;
+        storeName: string;
+        region: string;
+        productId: string;
+        observedDays: number;
+        activeDays: number;
+        observedQty: number;
+        observedRevenue: number;
+        observedOrders: number;
+        dailyAvgQty: number;
+        momentumPct: number;
+        trendFactor: number;
+        trend: ForecastTrendLabel;
+        safetyBufferPct: number;
+        avgPricePerUnit: number;
+      }
+    >;
+  } {
+    const stores = new Map<string, StoreMeta>();
+    const products = new Map<string, ProductMeta>();
+    const storeDates = new Map<string, Set<string>>();
+    const allDates = new Set<string>();
+
+    const popcount32 = (n: number): number => {
+      let x = n >>> 0;
+      let c = 0;
+      while (x) {
+        x &= x - 1;
+        c += 1;
+      }
+      return c;
+    };
+
+    const computeBucketMomentumPct = (buckets: [number, number, number, number, number]): number => {
+      const nonZero = buckets.filter((v) => v > 0);
+      if (nonZero.length < 2) return 0;
+      const meanY = buckets.reduce((a, b) => a + b, 0) / 5;
+      if (meanY <= 0) return 0;
+      let num = 0;
+      for (let i = 0; i < 5; i++) {
+        num += (i - 2) * (buckets[i] - meanY);
+      }
+      const slopePerBucket = num / 10;
+      const rawPct = ((slopePerBucket * 4) / meanY) * 100;
+      return Math.max(-28, Math.min(35, rawPct));
+    };
+
+    interface MergedPS {
+      storeKey: string;
+      region: string;
+      productId: string;
+      revenue: number;
+      qty: number;
+      orders: number;
+      dayMask: number;
+      bucketRev: [number, number, number, number, number];
+    }
+
+    const merged = new Map<string, MergedPS>();
+
+    for (const slice of this.slices.values()) {
+      for (const st of slice.stores.values()) {
+        const ex = stores.get(st.storeKey);
+        if (ex) {
+          ex.revenue += st.revenue;
+          ex.quantity += st.quantity;
+          ex.orders += st.orders;
+          ex.discount += st.discount;
+          ex.voidAmount += st.voidAmount;
+          ex.voidCount += st.voidCount;
+          ex.lineCount += st.lineCount;
+        } else {
+          stores.set(st.storeKey, { ...st });
+        }
+      }
+      for (const [pid, meta] of slice.products.entries()) {
+        if (!products.has(pid)) products.set(pid, meta);
+      }
+      for (const d of slice.dailyStoreStats.values()) {
+        allDates.add(d.date);
+        let sSet = storeDates.get(d.storeKey);
+        if (!sSet) {
+          sSet = new Set();
+          storeDates.set(d.storeKey, sSet);
+        }
+        sSet.add(d.date);
+      }
+      for (const ps of slice.productStoreStats.values()) {
+        const key = `${ps.storeKey}\x1f${ps.productId}`;
+        let acc = merged.get(key);
+        if (!acc) {
+          acc = {
+            storeKey: ps.storeKey,
+            region: ps.region,
+            productId: ps.productId,
+            revenue: 0,
+            qty: 0,
+            orders: 0,
+            dayMask: 0,
+            bucketRev: [0, 0, 0, 0, 0],
+          };
+          merged.set(key, acc);
+        }
+        acc.revenue += ps.revenue;
+        acc.qty += ps.qty;
+        acc.orders += ps.orderCount;
+        acc.dayMask |= ps.dayMask;
+        for (let b = 0; b < 5; b++) {
+          acc.bucketRev[b] += ps.bucketRev[b];
+        }
+      }
+    }
+
+    const sortedDates = Array.from(allDates).sort();
+    const globalObservedDays = Math.max(1, sortedDates.length);
+    const storeObservedDays = new Map<string, number>();
+    for (const [sk, set] of storeDates.entries()) {
+      storeObservedDays.set(sk, Math.max(1, set.size));
+    }
+
+    const demand = new Map<
+      string,
+      {
+        storeKey: string;
+        storeCode: string;
+        storeName: string;
+        region: string;
+        productId: string;
+        observedDays: number;
+        activeDays: number;
+        observedQty: number;
+        observedRevenue: number;
+        observedOrders: number;
+        dailyAvgQty: number;
+        momentumPct: number;
+        trendFactor: number;
+        trend: ForecastTrendLabel;
+        safetyBufferPct: number;
+        avgPricePerUnit: number;
+      }
+    >();
+
+    for (const [key, rec] of merged.entries()) {
+      if (rec.qty <= 0 && rec.revenue <= 0) continue;
+      const stMeta = stores.get(rec.storeKey);
+      const obsDays = storeObservedDays.get(rec.storeKey) ?? globalObservedDays;
+      const activeDays = Math.max(1, Math.min(Math.min(31, obsDays), popcount32(rec.dayMask) || 1));
+      const dailyAvgQty = rec.qty / obsDays;
+      const momentumPct = computeBucketMomentumPct(rec.bucketRev);
+      const trendFactor = Math.max(0.75, Math.min(1.3, 1 + (momentumPct / 100) * 0.45));
+      const trend: ForecastTrendLabel =
+        momentumPct >= 5 ? 'Growing' : momentumPct <= -5 ? 'Softening' : 'Stable';
+      const activeRatio = Math.min(1, activeDays / Math.max(1, Math.min(31, obsDays)));
+      const safetyBufferPct = Math.round(
+        Math.max(8, Math.min(28, 8 + (1 - activeRatio) * 14 + (momentumPct > 10 ? 5 : 0))),
+      );
+
+      demand.set(key, {
+        storeKey: rec.storeKey,
+        storeCode: stMeta?.storeCode || '',
+        storeName: stMeta?.storeName || rec.storeKey,
+        region: rec.region,
+        productId: rec.productId,
+        observedDays: obsDays,
+        activeDays,
+        observedQty: rec.qty,
+        observedRevenue: rec.revenue,
+        observedOrders: rec.orders,
+        dailyAvgQty,
+        momentumPct,
+        trendFactor,
+        trend,
+        safetyBufferPct,
+        avgPricePerUnit: rec.qty > 0 ? rec.revenue / rec.qty : 0,
+      });
+    }
+
+    return {
+      hasData: this.slices.size > 0,
+      pioDateRange:
+        sortedDates.length > 0
+          ? {
+              min: sortedDates[0],
+              max: sortedDates[sortedDates.length - 1],
+              days: sortedDates.length,
+            }
+          : null,
+      stores,
+      storeObservedDays,
+      products,
+      demand,
     };
   }
 }

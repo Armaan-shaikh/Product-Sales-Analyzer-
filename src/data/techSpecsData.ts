@@ -8,7 +8,7 @@ export interface ToolItem {
 }
 
 export interface ApiEndpointItem {
-  method: 'GET' | 'POST' | 'DELETE';
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   path: string;
   group: 'System & Upload' | 'Workspace & Jobs' | 'Analytics Modules' | 'Export';
   purpose: string;
@@ -46,7 +46,7 @@ export const TOOLS_CATALOG: ToolItem[] = [
     version: '^19.0.1',
     layer: 'Frontend UI',
     status: 'Active',
-    purpose: 'Declarative SPA component architecture, hooks-driven state management, and scoped filter synchronization across all 13 workspace views (Import + 12 analytics modules).',
+    purpose: 'Declarative SPA component architecture, hooks-driven state management, and scoped filter synchronization across all 14 workspace views (Import + 13 analytics & stock transfer modules).',
     whereUsed: 'src/App.tsx, src/components/*',
   },
   {
@@ -62,8 +62,8 @@ export const TOOLS_CATALOG: ToolItem[] = [
     version: '^3.11.3',
     layer: 'Frontend UI',
     status: 'Active',
-    purpose: 'Composable SVG charting library rendering daily sales trends, Pareto concentration curves, category share bars, 50-day/6-month forecast bands, recommendation scorecards, cover-days ladders, and timing charts.',
-    whereUsed: 'ProductInfo, ProductSales, Contribution, Concentration, Comparison, Timing, Prediction, Recommendation, CoverDays modules',
+    purpose: 'Composable SVG charting library rendering daily sales trends, Pareto concentration curves, category share bars, 50-day/6-month forecast bands, recommendation scorecards, cover-days ladders, store stock-risk bars, and timing charts.',
+    whereUsed: 'ProductInfo, ProductSales, Contribution, Concentration, Comparison, Timing, Prediction, Recommendation, CoverDays, StockTransfer modules',
   },
   {
     name: 'Lucide React',
@@ -86,7 +86,7 @@ export const TOOLS_CATALOG: ToolItem[] = [
     version: '^4.21.2',
     layer: 'Backend & Ingestion',
     status: 'Active',
-    purpose: 'HTTP REST server on port 3000 handling 28 API routes, raw binary chunk streams, JSON responses, static production bundles, and Vite dev middleware.',
+    purpose: 'HTTP REST server on port 3000 handling 36 API routes (including Opening & Closing Stock streaming endpoints), raw binary chunk streams, JSON responses, static production bundles, and Vite dev middleware.',
     whereUsed: 'server.ts',
   },
   {
@@ -94,31 +94,31 @@ export const TOOLS_CATALOG: ToolItem[] = [
     version: '^2.5.0',
     layer: 'Backend & Ingestion',
     status: 'Active',
-    purpose: 'Disk-backed multipart/form-data upload middleware supporting up to 12 simultaneous .csv/.xlsx files (used directly for files <= 4 MB; larger files stream via 4 MB binary chunks).',
-    whereUsed: 'server.ts (/api/upload)',
+    purpose: 'Disk-backed multipart/form-data upload middleware supporting up to 12 simultaneous .csv/.xlsx files (used directly for files <= 4 MB; larger files up to 300 MB stream via 4 MB binary chunks).',
+    whereUsed: 'server.ts (/api/upload, /api/stock/upload)',
   },
   {
     name: 'csv-parse',
     version: '^7.0.3',
     layer: 'Backend & Ingestion',
     status: 'Active',
-    purpose: 'Streaming RFC-4180 CSV parser configured with 256 KB read buffers, BOM stripping, relaxed quotes, and empty-line skipping for 50–300 MB files without RAM spikes.',
-    whereUsed: 'server/ingest.ts',
+    purpose: 'Streaming RFC-4180 CSV parser configured with 256 KB read buffers, BOM stripping, relaxed quotes, and empty-line skipping for 50–300 MB PIO and Opening & Closing Stock files without RAM spikes.',
+    whereUsed: 'server/ingest.ts, server/stockStore.ts',
   },
   {
     name: 'ExcelJS',
     version: '^4.4.0',
     layer: 'Backend & Ingestion',
     status: 'Active',
-    purpose: 'Dual-purpose Excel engine: (1) streaming WorkbookReader for low-memory .xlsx ingestion and (2) formatted .xlsx workbook generation with frozen headers, auto-width columns, and formula-injection escaping across 27 exportable lists.',
-    whereUsed: 'server/ingest.ts, server/exportXlsx.ts',
+    purpose: 'Dual-purpose Excel engine: (1) streaming WorkbookReader for low-memory .xlsx ingestion of PIO and Stock reports and (2) formatted .xlsx workbook generation with frozen headers, auto-width columns, and formula-injection escaping across 30 exportable lists.',
+    whereUsed: 'server/ingest.ts, server/stockStore.ts, server/exportXlsx.ts',
   },
   {
     name: 'PptxGenJS',
     version: '^4.0.1',
     layer: 'Backend & Ingestion',
     status: 'Active',
-    purpose: 'Server-side PowerPoint (.pptx) generator compiling the complete architecture, frontend/backend tech stack, API cost directory, and all 13 module formula sheets into a downloadable widescreen slide deck.',
+    purpose: 'Server-side PowerPoint (.pptx) generator compiling the complete architecture, frontend/backend tech stack, API cost directory, and all 14 module formula sheets into a downloadable widescreen slide deck.',
     whereUsed: 'server/exportPptx.ts (/api/export/tech-specs-pptx)',
   },
   {
@@ -127,15 +127,15 @@ export const TOOLS_CATALOG: ToolItem[] = [
     layer: 'Backend & Ingestion',
     status: 'Active',
     purpose: 'Streaming SHA-256 duplicate detection, cryptographic UUIDs for jobs/sessions, OS temp-directory storage with path-traversal guards, and non-blocking event-loop yields.',
-    whereUsed: 'server.ts, server/ingest.ts, server/sampleData.ts',
+    whereUsed: 'server.ts, server/ingest.ts, server/stockStore.ts, server/sampleData.ts',
   },
   {
     name: 'In-Memory Columnar & Indexed Analytics Store',
     version: 'Custom Engine',
     layer: 'Backend & Ingestion',
     status: 'Active',
-    purpose: 'Zero-database analytical engine maintaining pre-aggregated Map indexes (Store, Product, Product×Store, Daily, Timing, Discount, Payment, Bundle) plus Uint32Array dictionary-encoded baskets for fast scoped queries.',
-    whereUsed: 'server/store.ts, server/schema.ts',
+    purpose: 'Zero-database analytical engine maintaining pre-aggregated Map indexes (Store, Product, Product×Store, Daily, Timing, Bundle) plus Uint32Array dictionary-encoded baskets and single-day Opening & Closing Stock transfer planner.',
+    whereUsed: 'server/store.ts, server/stockStore.ts, server/schema.ts',
   },
   {
     name: 'Vite & @vitejs/plugin-react',
@@ -389,6 +389,70 @@ export const API_ENDPOINTS: ApiEndpointItem[] = [
     costPerUse: '$0.00 (Local)',
   },
   {
+    method: 'POST',
+    path: '/api/stock/upload',
+    group: 'System & Upload',
+    purpose: 'Uploads a single-day Opening & Closing Stock report (<= 4 MB direct multipart) with user-selected reportDate and starts streaming parser job.',
+    params: 'FormData: file (.csv, .xlsx), reportDate (YYYY-MM-DD)',
+    costPerUse: '$0.00 (Local)',
+  },
+  {
+    method: 'POST',
+    path: '/api/stock/upload/complete',
+    group: 'System & Upload',
+    purpose: 'Completes a 4 MB chunked binary upload (for 100–300 MB Opening & Closing Stock files) with user-selected reportDate and queues async streaming ingestion.',
+    params: 'JSON: uploadId, reportDate (YYYY-MM-DD)',
+    costPerUse: '$0.00 (Local)',
+  },
+  {
+    method: 'POST',
+    path: '/api/stock/sample',
+    group: 'Workspace & Jobs',
+    purpose: 'Generates a realistic single-day Opening & Closing Stock snapshot matching loaded PIO stores & products plus regional warehouses.',
+    params: 'JSON: reportDate (optional YYYY-MM-DD)',
+    costPerUse: '$0.00 (Local)',
+  },
+  {
+    method: 'GET',
+    path: '/api/stock/jobs',
+    group: 'Workspace & Jobs',
+    purpose: 'Returns Opening & Closing Stock ingestion job list with progress percentage and row counts.',
+    params: 'None',
+    costPerUse: '$0.00 (Local)',
+  },
+  {
+    method: 'GET',
+    path: '/api/stock/jobs/:jobId',
+    group: 'Workspace & Jobs',
+    purpose: 'Polls streaming parse progress for a single Opening & Closing Stock ingestion job.',
+    params: 'Path: jobId',
+    costPerUse: '$0.00 (Local)',
+  },
+  {
+    method: 'PATCH',
+    path: '/api/stock/date',
+    group: 'Workspace & Jobs',
+    purpose: 'Updates the user-declared Report Date (YYYY-MM-DD) on the active Opening & Closing Stock snapshot without re-uploading.',
+    params: 'JSON: reportDate (YYYY-MM-DD)',
+    costPerUse: '$0.00 (Local)',
+  },
+  {
+    method: 'DELETE',
+    path: '/api/stock',
+    group: 'Workspace & Jobs',
+    purpose: 'Clears the active Opening & Closing Stock snapshot from server memory.',
+    params: 'None',
+    costPerUse: '$0.00 (Local)',
+  },
+  {
+    method: 'GET',
+    path: '/api/stock/analysis',
+    group: 'Analytics Modules',
+    purpose: 'Cross-checks single-day store closing stock against PIO cover days, flags urgent immediate-transfer SKUs in red, and computes Donor → Store internal transfer orders.',
+    params: 'Query: region, store, coverDays (1–365), urgentDays (1–90), status, search, limit',
+    costPerUse: '$0.00 (Local)',
+  },
+  {
     method: 'GET',
     path: '/api/analytics/data-checks/export',
     group: 'Export',
@@ -400,15 +464,15 @@ export const API_ENDPOINTS: ApiEndpointItem[] = [
     method: 'GET',
     path: '/api/export/xlsx',
     group: 'Export',
-    purpose: 'Builds and streams a styled Excel (.xlsx) workbook via ExcelJS matching the user’s active filters for any of 27 ExportListId tables.',
-    params: 'Query: list (27 valid IDs) + module-specific scope/filter/sort parameters',
+    purpose: 'Builds and streams a styled Excel (.xlsx) workbook via ExcelJS matching the user’s active filters for any of 30 ExportListId tables.',
+    params: 'Query: list (30 valid IDs) + module-specific scope/filter/sort parameters',
     costPerUse: '$0.00 (Local)',
   },
   {
     method: 'GET',
     path: '/api/export/tech-specs-pptx',
     group: 'Export',
-    purpose: 'Generates and downloads a complete 24-slide PowerPoint (.pptx) deck documenting the entire app architecture, tools, APIs, costs, and formulas.',
+    purpose: 'Generates and downloads a complete PowerPoint (.pptx) deck documenting the entire app architecture, tools, APIs, costs, and all 14 module formulas.',
     params: 'None',
     costPerUse: '$0.00 (Local)',
   },
@@ -849,6 +913,35 @@ export const MODULE_FORMULAS: ModuleFormulaGroup[] = [
       },
     ],
   },
+  {
+    index: '14',
+    module: 'Opening & Closing Stock & Internal Transfer Engine',
+    endpoint: 'POST /api/stock/upload|complete · GET /api/stock/analysis',
+    sourceFile: 'server/stockStore.ts',
+    summary: 'Streams 100–300 MB single-day Opening & Closing Stock files (24 ERP columns, user-declared report date), cross-checks closing stock against multi-month PIO cover days, flags urgent immediate-transfer SKUs in red, and builds Donor → Store internal transfer orders.',
+    formulas: [
+      {
+        name: 'Store & Product Cross-Join Key',
+        expression: 'Match inventorySourceID == PIO.StoreCode (exact) → fallback norm(inventorySourceName) == norm(PIO.StoreName)\nJoin demand on (StoreKey, productID); unmatched WAREHOUSE/DC sources stay in Donor Pool',
+        notes: 'Also catches active PIO-sold store×product pairs missing from the stock sheet as 0 closing stock.',
+      },
+      {
+        name: 'Effective Closing Stock & Remaining Cover Days',
+        expression: 'EffectiveClosing = max(0, stockClosing)   [negative stock preserved in UI, treated as 0d cover]\nAdjustedDailyQty = (ObservedQty / StoreObservedDays) × TrendFactor\nCurrentCoverDays = EffectiveClosing / AdjustedDailyQty',
+        notes: 'Handles negative ERP closing balances (e.g. -3, -6) safely without negative cover-day math.',
+      },
+      {
+        name: 'Red Immediate-Transfer & Status Classification',
+        expression: 'IMMEDIATE_TRANSFER (RED): AdjustedDailyQty > 0 AND (stockClosing <= 0 OR CurrentCoverDays <= UrgentDays [default 7d])\nNEEDS_ATTENTION (AMBER): UrgentDays < CurrentCoverDays < 0.6 × CoverDays\nOVERSTOCK_DONOR (TEAL): Warehouse stock > 0 OR CurrentCoverDays > 1.5 × CoverDays (Surplus = EffectiveClosing - TargetCoverQty)',
+        notes: 'Idle store stock with 0 PIO sales (NO_SALES_STOCK) is also eligible to donate surplus units.',
+      },
+      {
+        name: 'Greedy Donor → Store Transfer Allocation',
+        expression: 'Sort needing stores by (IMMEDIATE first, lowest CurrentCoverDays, highest ShortageCost)\nDonor Priority Score = 4×IsWarehouse + 2×SameRegion → allocate min(RemainingNeed, DonorRemainingSurplus)',
+        notes: 'Never drops any donor store below its own TargetCoverQty; unfillable shortages are flagged for Vendor PO.',
+      },
+    ],
+  },
 ];
 
 export const EXPORT_LIST_IDS: Array<{ id: string; module: string; description: string }> = [
@@ -879,4 +972,7 @@ export const EXPORT_LIST_IDS: Array<{ id: string; module: string; description: s
   { id: 'recommendation-product-regions', module: 'Recommendation', description: 'Product-level regional allocation plan with Demand Index & store coverage' },
   { id: 'recommendation-product-stores', module: 'Recommendation', description: 'Product-level stores to Stock More / Launch Here vs. Stock Less with reasoning' },
   { id: 'cover-days-requirement', module: 'Cover Days', description: 'Per-store product cover-days stock sheet (base qty, safety buffer, recommended order qty & value)' },
+  { id: 'stock-alerts', module: 'Opening & Closing Stock', description: 'Red Immediate-Transfer and Needs-Attention store-SKU rows with closing stock, cover days & recommended donor' },
+  { id: 'stock-transfer-plan', module: 'Opening & Closing Stock', description: 'Ready-to-dispatch From Donor Store/WH → To Needing Store internal transfer order plan with before/after cover days' },
+  { id: 'stock-full-snapshot', module: 'Opening & Closing Stock', description: 'Complete Opening & Closing Stock audit sheet across all evaluated stores, warehouses, and products' },
 ];

@@ -9,6 +9,7 @@ import { buildTechSpecsPptxBuffer } from './server/exportPptx.ts';
 import { buildListWorkbookBuffer } from './server/exportXlsx.ts';
 import { jobManager, UPLOAD_DIR } from './server/ingest.ts';
 import { enqueueSampleDatasetJob } from './server/sampleData.ts';
+import { stockJobManager, stockStore } from './server/stockStore.ts';
 import { analyticsStore } from './server/store.ts';
 
 const PORT = 3000;
@@ -95,6 +96,15 @@ const VALID_EXPORT_LISTS = new Set<string>([
   'recommendation-product-regions',
   'recommendation-product-stores',
   'cover-days-requirement',
+  'stock-alerts',
+  'stock-transfer-plan',
+  'stock-full-snapshot',
+]);
+
+const STOCK_EXPORT_LISTS = new Set<string>([
+  'stock-alerts',
+  'stock-transfer-plan',
+  'stock-full-snapshot',
 ]);
 
 function qStr(val: unknown): string | undefined {
@@ -332,19 +342,133 @@ async function startServer() {
 
   app.post('/api/reset', (_req, res) => {
     analyticsStore.reset();
+    stockStore.reset();
     res.json({ reset: true });
+  });
+
+  // --- Opening & Closing Stock Upload, Date Management, & Cover-Days Transfer Analysis ---
+  app.post('/api/stock/upload', (req, res) => {
+    upload.single('file')(req, res, (err) => {
+      if (err) {
+        res.status(400).json({ error: err.message || 'Stock upload failed' });
+        return;
+      }
+      const file = req.file as Express.Multer.File | undefined;
+      if (!file) {
+        res.status(400).json({ error: 'No stock file uploaded.' });
+        return;
+      }
+      const reportDate = qStr(req.body?.reportDate) || new Date().toISOString().slice(0, 10);
+      const job = stockJobManager.enqueueFileJob(
+        file.path,
+        file.originalname,
+        file.size,
+        reportDate,
+      );
+      res.status(202).json({ job });
+    });
+  });
+
+  app.post('/api/stock/upload/complete', async (req, res) => {
+    const uploadId = qStr(req.body?.uploadId);
+    const reportDate = qStr(req.body?.reportDate) || new Date().toISOString().slice(0, 10);
+    if (!uploadId) {
+      res.status(400).json({ error: 'Missing uploadId.' });
+      return;
+    }
+
+    const session = chunkSessions.get(uploadId);
+    if (!session) {
+      res.status(404).json({ error: 'Upload session not found.' });
+      return;
+    }
+
+    chunkSessions.delete(uploadId);
+
+    if (session.receivedBytes === 0) {
+      await fs.promises.unlink(session.tempFilePath).catch(() => {});
+      res.status(400).json({ error: 'No data received for upload.' });
+      return;
+    }
+
+    const job = stockJobManager.enqueueFileJob(
+      session.tempFilePath,
+      session.originalName,
+      session.receivedBytes,
+      reportDate,
+    );
+    res.status(202).json({ job });
+  });
+
+  app.post('/api/stock/sample', (req, res) => {
+    const reportDate = qStr(req.body?.reportDate);
+    const job = stockJobManager.enqueueSampleSnapshotJob(reportDate);
+    res.status(202).json({ job });
+  });
+
+  app.get('/api/stock/jobs', (_req, res) => {
+    res.json({ jobs: stockJobManager.getAllJobs() });
+  });
+
+  app.get('/api/stock/jobs/:jobId', (req, res) => {
+    const job = stockJobManager.getJob(req.params.jobId);
+    if (!job) {
+      res.status(404).json({ error: 'Stock job not found' });
+      return;
+    }
+    res.json({ job });
+  });
+
+  app.patch('/api/stock/date', (req, res) => {
+    const reportDate = qStr(req.body?.reportDate);
+    if (!reportDate || !/^\d{4}-\d{2}-\d{2}$/.test(reportDate)) {
+      res.status(400).json({ error: 'Invalid reportDate. Expected YYYY-MM-DD.' });
+      return;
+    }
+    const snapshot = stockStore.updateReportDate(reportDate);
+    if (!snapshot) {
+      res.status(404).json({ error: 'No Opening & Closing Stock report loaded.' });
+      return;
+    }
+    res.json({ snapshot });
+  });
+
+  app.delete('/api/stock', (_req, res) => {
+    stockStore.reset();
+    res.json({ cleared: true });
+  });
+
+  app.get('/api/stock/analysis', (req, res) => {
+    res.json(
+      stockStore.getAnalysis({
+        region: qStr(req.query.region),
+        store: qStr(req.query.store),
+        category: qStr(req.query.category),
+        subCategory: qStr(req.query.subCategory),
+        coverDays: qNum(req.query.coverDays, 30, 1, 365),
+        urgentDays: qNum(req.query.urgentDays, 7, 1, 90),
+        status: qStr(req.query.status),
+        search: qStr(req.query.search),
+        limit: qNum(req.query.limit, 500, 25, 5000),
+      }),
+    );
   });
 
   // --- Exact Single-List XLSX Export (Matches User's Active Selection & Filters) ---
   app.get('/api/export/xlsx', async (req, res) => {
-    if (!analyticsStore.hasData()) {
-      res.status(400).json({ error: 'No analyzed data available to export.' });
-      return;
-    }
-
     const listRaw = qStr(req.query.list);
     if (!listRaw || !VALID_EXPORT_LISTS.has(listRaw)) {
       res.status(400).json({ error: 'Invalid or missing list export type.' });
+      return;
+    }
+
+    const isStockList = STOCK_EXPORT_LISTS.has(listRaw);
+    if (isStockList && !stockStore.hasSnapshot()) {
+      res.status(400).json({ error: 'No Opening & Closing Stock report available to export.' });
+      return;
+    }
+    if (!isStockList && !analyticsStore.hasData()) {
+      res.status(400).json({ error: 'No analyzed data available to export.' });
       return;
     }
 
@@ -386,6 +510,8 @@ async function startServer() {
         flagScientificBarcodes: qStr(req.query.flagScientificBarcodes) !== 'false',
         issueCode: qStr(req.query.issueCode),
         coverDays: qNum(req.query.coverDays, 30, 1, 365),
+        urgentDays: qNum(req.query.urgentDays, 7, 1, 90),
+        status: qStr(req.query.status),
       });
 
       res.setHeader(

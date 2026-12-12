@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import type { ExportListId } from '../src/types/pio.ts';
+import { stockStore } from './stockStore.ts';
 import { analyticsStore } from './store.ts';
 
 export interface ListExportParams {
@@ -26,6 +27,8 @@ export interface ListExportParams {
   flagScientificBarcodes?: boolean;
   issueCode?: string;
   coverDays?: number;
+  urgentDays?: number;
+  status?: string;
 }
 
 // Neutralize spreadsheet formula injection in text cells
@@ -1186,6 +1189,179 @@ export async function buildListWorkbookBuffer(
         ]),
       );
       fileBase = `cover-days-${coverDays}d-${slugify(data.selectedStoreName || scopeSlug)}`;
+      break;
+    }
+
+    case 'stock-alerts':
+    case 'stock-full-snapshot': {
+      const coverDays = Math.round(Math.min(365, Math.max(1, params.coverDays ?? 30)));
+      const urgentDays = Math.round(Math.min(90, Math.max(1, params.urgentDays ?? 7)));
+      const effectiveStatus =
+        params.list === 'stock-alerts' ? params.status || 'FLAGGED' : params.status || 'ALL';
+      const data = stockStore.getAnalysis({
+        region: params.region,
+        store: params.store,
+        category: params.category,
+        subCategory: params.subCategory,
+        coverDays,
+        urgentDays,
+        status: effectiveStatus,
+        search: params.search,
+        limit: 20000,
+      });
+
+      const statusText = (s: string) => {
+        if (s === 'IMMEDIATE_TRANSFER') return 'IMMEDIATE TRANSFER (RED)';
+        if (s === 'NEEDS_ATTENTION') return 'NEEDS ATTENTION';
+        if (s === 'OVERSTOCK_DONOR') return 'OVERSTOCK DONOR';
+        if (s === 'NO_SALES_STOCK') return 'NO SALES STOCK';
+        return 'HEALTHY';
+      };
+
+      addSingleListSheet(
+        wb,
+        params.list === 'stock-alerts' ? 'Stock Alerts & Cover Check' : 'Full Stock Cover Audit',
+        [
+          'Status Flag',
+          'Report Date',
+          'Region',
+          'Store ID',
+          'Store Name',
+          'Source Type',
+          'Product ID',
+          'Product Name',
+          'Category',
+          'Sub Category',
+          'Unit',
+          'Opening Stock',
+          'Invoiced Stock',
+          'Net Movement',
+          'Closing Stock',
+          'Closing Cost',
+          'Avg Cost Price',
+          'PIO Daily Avg Qty',
+          'Trend-Adjusted Daily Qty',
+          'Current Cover Days',
+          `Target Cover Qty (${coverDays}d)`,
+          'Shortage Qty',
+          'Surplus Qty',
+          'Shortage Cost',
+          'Suggested Transfer Qty',
+          'Recommended Donor',
+          'Action Required',
+          'Reason',
+        ],
+        data.items.map((r) => [
+          statusText(r.status),
+          data.snapshot?.reportDate || '',
+          r.region,
+          r.storeId,
+          r.storeName,
+          r.sourceType,
+          r.productId,
+          r.productName,
+          r.category,
+          r.subCategory,
+          r.unit,
+          r.stockOpening,
+          r.invoicedStock,
+          r.netStockMovement,
+          r.stockClosing,
+          r.stockClosingCost,
+          r.avgCostPrice,
+          r.dailyAvgQty,
+          r.adjustedDailyQty,
+          r.currentCoverDays ?? '',
+          r.targetCoverQty,
+          r.shortageQty,
+          r.surplusQty,
+          r.shortageCost,
+          r.suggestedTransferQty,
+          r.bestDonorStoreName || '',
+          r.actionLabel,
+          r.reason,
+        ]),
+      );
+      const dateSlug = data.snapshot?.reportDate || 'snapshot';
+      fileBase = `${params.list}-${dateSlug}-${coverDays}d-${scopeSlug}`;
+      break;
+    }
+
+    case 'stock-transfer-plan': {
+      const coverDays = Math.round(Math.min(365, Math.max(1, params.coverDays ?? 30)));
+      const urgentDays = Math.round(Math.min(90, Math.max(1, params.urgentDays ?? 7)));
+      const data = stockStore.getAnalysis({
+        region: params.region,
+        store: params.store,
+        category: params.category,
+        subCategory: params.subCategory,
+        coverDays,
+        urgentDays,
+        limit: 20000,
+      });
+
+      addSingleListSheet(
+        wb,
+        'Internal Transfer Plan',
+        [
+          'Transfer ID',
+          'Priority',
+          'Report Date',
+          'Product ID',
+          'Product Name',
+          'Category',
+          'Sub Category',
+          'Unit',
+          'From Donor ID',
+          'From Donor Name',
+          'Donor Type',
+          'Donor Region',
+          'To Store ID',
+          'To Store Name',
+          'To Region',
+          'Same Region',
+          'Transfer Qty',
+          'Unit Cost',
+          'Transfer Value',
+          'Recipient Closing Stock',
+          'Recipient Cover Before (d)',
+          'Recipient Cover After (d)',
+          'Donor Closing Stock',
+          'Donor Cover Before (d)',
+          'Donor Cover After (d)',
+          'Reason',
+        ],
+        data.transferPlan.map((t) => [
+          t.transferId,
+          t.priority,
+          data.snapshot?.reportDate || '',
+          t.productId,
+          t.productName,
+          t.category,
+          t.subCategory,
+          t.unit,
+          t.fromStoreId,
+          t.fromStoreName,
+          t.fromSourceType,
+          t.fromRegion,
+          t.toStoreId,
+          t.toStoreName,
+          t.toRegion,
+          t.sameRegion ? 'Yes' : 'Cross-Region',
+          t.transferQty,
+          t.unitCost,
+          t.transferValue,
+          t.recipientClosingStock,
+          t.recipientCoverDaysBefore,
+          t.recipientCoverDaysAfter,
+          t.donorClosingStock,
+          t.donorCoverDaysBefore ?? 'Central/Idle',
+          t.donorCoverDaysAfter ?? 'Central/Idle',
+          t.reason,
+        ]),
+      );
+      const dateSlug = data.snapshot?.reportDate || 'snapshot';
+      fileBase = `internal-transfer-plan-${dateSlug}-${coverDays}d-${scopeSlug}`;
       break;
     }
   }

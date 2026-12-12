@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowLeftRight,
   BarChart3,
   Box,
   CalendarClock,
@@ -48,6 +49,7 @@ import {
 import { PredictionModule } from './components/PredictionModule.tsx';
 import { RecommendationModule } from './components/RecommendationModule.tsx';
 import { CoverDaysModule } from './components/CoverDaysModule.tsx';
+import { StockTransferModule } from './components/StockTransferModule.tsx';
 
 const SIDEBAR_MODULES: Array<{
   id: ModuleId;
@@ -66,6 +68,7 @@ const SIDEBAR_MODULES: Array<{
   { id: 'prediction', label: 'Prediction (50d & 6m)', icon: TrendingUp },
   { id: 'recommendation', label: 'Recommendation', icon: Compass },
   { id: 'cover-days', label: 'Cover Days Requirement', icon: CalendarRange },
+  { id: 'stock-transfer', label: 'Opening & Closing Stock', icon: ArrowLeftRight },
 ];
 
 const MODULE_TITLES: Record<ModuleId, string> = {
@@ -82,6 +85,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   prediction: 'Prediction (50-Day & 6-Month Forecast)',
   recommendation: 'Recommendation (Store & Product Plan)',
   'cover-days': 'Cover Days Requirement',
+  'stock-transfer': 'Opening & Closing Stock & Internal Transfers',
 };
 
 const MAX_CLIENT_FILE_BYTES = 300 * 1024 * 1024;
@@ -137,6 +141,14 @@ export default function App() {
   const [isResetting, setIsResetting] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [techSpecsOpen, setTechSpecsOpen] = useState(false);
+  const [stockMounted, setStockMounted] = useState(false);
+  const [resetNonce, setResetNonce] = useState(0);
+
+  useEffect(() => {
+    if (activeModule === 'stock-transfer') {
+      setStockMounted(true);
+    }
+  }, [activeModule]);
 
   const [settings, setSettings] = useState<AnalysisSettings>({
     currencySymbol: '₹',
@@ -354,6 +366,7 @@ export default function App() {
       setStore('ALL');
       setActiveJobs([]);
       setFocusedProductId(null);
+      setResetNonce((n) => n + 1);
       setActiveModule('import');
       await refreshOverview('ALL', 'ALL');
       setResetOpen(false);
@@ -609,15 +622,17 @@ export default function App() {
             />
           )}
 
-          {activeModule !== 'import' && (!hasData || !overview) && (
-            <EmptyDataState
-              title={`Load PIO Data to Run ${MODULE_TITLES[activeModule]}`}
-              description="Upload your regional CSV or Excel files under Import Data, or load the 4-region sample dataset (104 stores across Bangalore, Chennai/Coimbatore, Hyderabad, and North) to explore this module immediately."
-              onGoToImport={() => setActiveModule('import')}
-              onLoadSample={handleLoadSample}
-              isLoadingSample={isLoadingSample}
-            />
-          )}
+          {activeModule !== 'import' &&
+            activeModule !== 'stock-transfer' &&
+            (!hasData || !overview) && (
+              <EmptyDataState
+                title={`Load PIO Data to Run ${MODULE_TITLES[activeModule]}`}
+                description="Upload your regional CSV or Excel files under Import Data, or load the 4-region sample dataset (104 stores across Bangalore, Chennai/Coimbatore, Hyderabad, and North) to explore this module immediately."
+                onGoToImport={() => setActiveModule('import')}
+                onLoadSample={handleLoadSample}
+                isLoadingSample={isLoadingSample}
+              />
+            )}
 
           {activeModule === 'product-info' && hasData && overview && (
             <ProductInfoModule
@@ -733,6 +748,20 @@ export default function App() {
               currencySymbol={settings.currencySymbol}
               initialProductId={focusedProductId}
             />
+          )}
+
+          {stockMounted && (
+            <div className={activeModule === 'stock-transfer' ? '' : 'hidden'}>
+              <StockTransferModule
+                overview={overview}
+                region={region}
+                store={store}
+                currencySymbol={settings.currencySymbol}
+                isActive={activeModule === 'stock-transfer'}
+                resetNonce={resetNonce}
+                onNavigate={(m) => setActiveModule(m)}
+              />
+            </div>
           )}
         </main>
       </div>

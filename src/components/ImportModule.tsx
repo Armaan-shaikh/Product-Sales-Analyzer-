@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   ArrowRight,
   BarChart3,
   Box,
@@ -131,6 +132,13 @@ const MODULE_LAUNCHERS: Array<{
     title: 'Cover Days Requirement',
     description: 'Calculate exact stock quantity needed per product and store for 30 cover days (or any custom number of days) based on observed demand pace and safety buffer.',
     icon: CalendarRange,
+  },
+  {
+    id: 'stock-transfer',
+    title: 'Opening & Closing Stock & Internal Transfers',
+    description: 'Upload a single-day Opening & Closing Stock report (up to 300 MB), pick the report date, flag stores needing immediate transfer in red against cover days, and generate Donor → Store transfer orders.',
+    icon: ArrowLeftRight,
+    fullWidth: true,
   },
 ];
 

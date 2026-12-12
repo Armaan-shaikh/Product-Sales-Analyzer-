@@ -11,7 +11,8 @@ export type ModuleId =
   | 'data-checks'
   | 'prediction'
   | 'recommendation'
-  | 'cover-days';
+  | 'cover-days'
+  | 'stock-transfer';
 
 export interface SchemaValidationResult {
   matchedColumns: string[];
@@ -570,6 +571,172 @@ export interface CoverDaysRequirementResponse {
   }>;
 }
 
+export type StockAlertStatus =
+  | 'IMMEDIATE_TRANSFER'
+  | 'NEEDS_ATTENTION'
+  | 'HEALTHY'
+  | 'OVERSTOCK_DONOR'
+  | 'NO_SALES_STOCK';
+
+export interface StockSnapshotMeta {
+  snapshotId: string;
+  reportDate: string;
+  fileName: string;
+  fileSizeBytes: number;
+  uploadedAt: string;
+  rowCount: number;
+  storeCount: number;
+  warehouseCount: number;
+  productCount: number;
+  matchedStoreCount: number;
+  matchedProductCount: number;
+  totalOpeningCost: number;
+  totalClosingCost: number;
+  negativeStockRows: number;
+  zeroStockRows: number;
+  isSample?: boolean;
+}
+
+export interface StockIngestJob {
+  jobId: string;
+  fileName: string;
+  fileSizeBytes: number;
+  reportDate: string;
+  status: JobStatus;
+  stageMessage: string;
+  progressPct: number;
+  rowsProcessed: number;
+  error?: string;
+  snapshot?: StockSnapshotMeta;
+  createdAt: string;
+  completedAt?: string;
+}
+
+export interface StockCoverRow {
+  rowKey: string;
+  storeKey: string;
+  storeId: string;
+  storeName: string;
+  sourceType: string;
+  region: string;
+  productId: string;
+  productName: string;
+  category: string;
+  subCategory: string;
+  brand: string;
+  unit: string;
+  barcode: string;
+  isActive: boolean;
+  stockOpening: number;
+  stockOpeningCost: number;
+  invoicedStock: number;
+  netStockMovement: number;
+  netStockValue: number;
+  stockClosing: number;
+  stockClosingCost: number;
+  avgCostPrice: number;
+  itr: number;
+  dsi: number;
+  avgStockLevel: number;
+  observedDays: number;
+  observedQty: number;
+  observedRevenue: number;
+  dailyAvgQty: number;
+  adjustedDailyQty: number;
+  momentumPct: number;
+  trend: ForecastTrendLabel;
+  safetyBufferPct: number;
+  targetCoverQty: number;
+  currentCoverDays: number | null;
+  shortageQty: number;
+  surplusQty: number;
+  shortageCost: number;
+  status: StockAlertStatus;
+  bestDonorStoreName: string | null;
+  bestDonorRegion: string | null;
+  bestDonorAvailableQty: number;
+  suggestedTransferQty: number;
+  actionLabel: string;
+  reason: string;
+}
+
+export interface InternalTransferSuggestion {
+  transferId: string;
+  priority: 'Immediate' | 'Replenish';
+  productId: string;
+  productName: string;
+  category: string;
+  subCategory: string;
+  unit: string;
+  fromStoreId: string;
+  fromStoreName: string;
+  fromSourceType: string;
+  fromRegion: string;
+  toStoreKey: string;
+  toStoreId: string;
+  toStoreName: string;
+  toRegion: string;
+  sameRegion: boolean;
+  donorClosingStock: number;
+  donorCoverDaysBefore: number | null;
+  donorCoverDaysAfter: number | null;
+  recipientClosingStock: number;
+  recipientCoverDaysBefore: number;
+  recipientCoverDaysAfter: number;
+  recipientShortageQty: number;
+  transferQty: number;
+  unitCost: number;
+  transferValue: number;
+  reason: string;
+}
+
+export interface StockStoreSummary {
+  storeKey: string;
+  storeId: string;
+  storeName: string;
+  sourceType: string;
+  region: string;
+  totalSkus: number;
+  immediateTransferCount: number;
+  needsAttentionCount: number;
+  healthyCount: number;
+  overstockCount: number;
+  negativeStockCount: number;
+  totalClosingCost: number;
+  totalShortageCost: number;
+  totalSurplusCost: number;
+}
+
+export interface StockTransferResponse {
+  hasSnapshot: boolean;
+  hasPioData: boolean;
+  pioDateRange: { min: string; max: string; days: number } | null;
+  snapshot: StockSnapshotMeta | null;
+  coverDays: number;
+  urgentDays: number;
+  summary: {
+    totalEvaluatedRows: number;
+    immediateTransferCount: number;
+    needsAttentionCount: number;
+    healthyCount: number;
+    overstockCount: number;
+    noSalesStockCount: number;
+    negativeStockCount: number;
+    zeroStockWithDemandCount: number;
+    totalClosingCost: number;
+    totalShortageCost: number;
+    totalTransferableValue: number;
+    suggestedTransferCount: number;
+    vendorPoRequiredCount: number;
+  };
+  categories: string[];
+  subCategories: string[];
+  storeSummaries: StockStoreSummary[];
+  items: StockCoverRow[];
+  totalFilteredItems: number;
+  transferPlan: InternalTransferSuggestion[];
+}
+
 export interface BasketAnalysisResponse {
   totalOrdersAnalyzed: number;
   multiItemOrders: number;
@@ -716,5 +883,8 @@ export type ExportListId =
   | 'recommendation-store-drop'
   | 'recommendation-product-regions'
   | 'recommendation-product-stores'
-  | 'cover-days-requirement';
+  | 'cover-days-requirement'
+  | 'stock-alerts'
+  | 'stock-transfer-plan'
+  | 'stock-full-snapshot';
 
