@@ -4,6 +4,8 @@ import path from 'node:path';
 import { parse } from 'csv-parse';
 import ExcelJS from 'exceljs';
 import type {
+  DeadStockClassification,
+  DeadStockProduct,
   ForecastTrendLabel,
   InternalTransferSuggestion,
   StockAlertStatus,
@@ -232,6 +234,7 @@ interface EvaluatedStockCache {
   matchedProductCount: number;
   allRows: StockCoverRow[];
   allTransfers: InternalTransferSuggestion[];
+  allDeadStock: DeadStockProduct[];
   categories: string[];
   subCategoriesAll: string[];
   subCategoriesByCategory: Map<string, string[]>;
@@ -392,6 +395,39 @@ class StockStore {
     const allRows: StockCoverRow[] = [];
     const donorPoolsByProduct = new Map<string, DonorPoolEntry[]>();
 
+    // Track per-product opening & closing quantity across all stores to detect Dead Stock
+    const deadStockAccMap = new Map<
+      string,
+      {
+        productId: string;
+        productName: string;
+        category: string;
+        subCategory: string;
+        brand: string;
+        unit: string;
+        barcode: string;
+        isActiveAny: boolean;
+        storeIds: Set<string>;
+        regions: Set<string>;
+        storeOpeningQty: number;
+        storeClosingQty: number;
+        storeOpeningCost: number;
+        storeClosingCost: number;
+        storeHasPositiveQty: boolean;
+        storeHasNegativeQty: boolean;
+        warehouseClosingQty: number;
+        anySourceCount: number;
+        anyOpeningQty: number;
+        anyClosingQty: number;
+        anyOpeningCost: number;
+        anyClosingCost: number;
+        anyHasPositiveQty: boolean;
+        anyHasNegativeQty: boolean;
+        costPriceSum: number;
+        costPriceCount: number;
+      }
+    >();
+
     const pushDonor = (productId: string, entry: DonorPoolEntry) => {
       if (entry.availableSurplus <= 0) return;
       let list = donorPoolsByProduct.get(productId);
@@ -442,6 +478,71 @@ class StockStore {
               : demand && demand.avgPricePerUnit > 0
                 ? demand.avgPricePerUnit * 0.72
                 : 0;
+
+      // Accumulate Dead Stock stats (zero opening & closing quantity — not a single store has stock)
+      let dsAcc = deadStockAccMap.get(rec.productId);
+      if (!dsAcc) {
+        dsAcc = {
+          productId: rec.productId,
+          productName,
+          category,
+          subCategory,
+          brand,
+          unit,
+          barcode: rec.barcode || pioProd?.barcode || '',
+          isActiveAny: rec.isActive,
+          storeIds: new Set<string>(),
+          regions: new Set<string>(),
+          storeOpeningQty: 0,
+          storeClosingQty: 0,
+          storeOpeningCost: 0,
+          storeClosingCost: 0,
+          storeHasPositiveQty: false,
+          storeHasNegativeQty: false,
+          warehouseClosingQty: 0,
+          anySourceCount: 0,
+          anyOpeningQty: 0,
+          anyClosingQty: 0,
+          anyOpeningCost: 0,
+          anyClosingCost: 0,
+          anyHasPositiveQty: false,
+          anyHasNegativeQty: false,
+          costPriceSum: 0,
+          costPriceCount: 0,
+        };
+        deadStockAccMap.set(rec.productId, dsAcc);
+      }
+      if (rec.isActive) dsAcc.isActiveAny = true;
+      if (!dsAcc.barcode && rec.barcode) dsAcc.barcode = rec.barcode;
+      const recUnitCost = rec.avgCostPrice > 0 ? rec.avgCostPrice : rec.currentCostPrice;
+      if (recUnitCost > 0) {
+        dsAcc.costPriceSum += recUnitCost;
+        dsAcc.costPriceCount += 1;
+      }
+
+      const rowHasPositiveQty = rec.stockOpening > 0.0001 || rec.stockClosing > 0.0001;
+      const rowHasNegativeQty = rec.stockOpening < -0.0001 || rec.stockClosing < -0.0001;
+
+      dsAcc.anySourceCount += 1;
+      dsAcc.anyOpeningQty += rec.stockOpening;
+      dsAcc.anyClosingQty += rec.stockClosing;
+      dsAcc.anyOpeningCost += rec.stockOpeningCost;
+      dsAcc.anyClosingCost += rec.stockClosingCost;
+      if (rowHasPositiveQty) dsAcc.anyHasPositiveQty = true;
+      if (rowHasNegativeQty) dsAcc.anyHasNegativeQty = true;
+
+      if (isWarehouse) {
+        if (rec.stockClosing > 0) dsAcc.warehouseClosingQty += rec.stockClosing;
+      } else {
+        dsAcc.storeIds.add(storeKey);
+        if (region) dsAcc.regions.add(region);
+        dsAcc.storeOpeningQty += rec.stockOpening;
+        dsAcc.storeClosingQty += rec.stockClosing;
+        dsAcc.storeOpeningCost += rec.stockOpeningCost;
+        dsAcc.storeClosingCost += rec.stockClosingCost;
+        if (rowHasPositiveQty) dsAcc.storeHasPositiveQty = true;
+        if (rowHasNegativeQty) dsAcc.storeHasNegativeQty = true;
+      }
 
       const observedDays = demand?.observedDays ?? (pioStore ? pio.storeObservedDays.get(pioStore.storeKey) ?? 0 : 0);
       const observedQty = demand?.observedQty ?? 0;
@@ -837,6 +938,76 @@ class StockStore {
       );
     }
 
+    // Build PIO per-product totals once for Dead Stock sales context
+    const pioByProduct = new Map<string, { qty: number; revenue: number; stores: number }>();
+    if (pio.hasData) {
+      for (const d of pio.demand.values()) {
+        let entry = pioByProduct.get(d.productId);
+        if (!entry) {
+          entry = { qty: 0, revenue: 0, stores: 0 };
+          pioByProduct.set(d.productId, entry);
+        }
+        entry.qty += d.observedQty;
+        entry.revenue += d.observedRevenue;
+        if (d.observedQty > 0 || d.observedRevenue > 0) entry.stores += 1;
+      }
+    }
+
+    // Build Dead Stock product list: products in the data where NOT A SINGLE STORE has positive opening or closing quantity
+    const allDeadStock: DeadStockProduct[] = [];
+    for (const acc of deadStockAccMap.values()) {
+      const hasStoreRows = acc.storeIds.size > 0;
+      const noStoreHasStock = hasStoreRows
+        ? !acc.storeHasPositiveQty
+        : acc.anySourceCount > 0 && !acc.anyHasPositiveQty;
+      if (!noStoreHasStock) continue;
+
+      const totalOpeningQty = hasStoreRows ? acc.storeOpeningQty : acc.anyOpeningQty;
+      const totalClosingQty = hasStoreRows ? acc.storeClosingQty : acc.anyClosingQty;
+      const totalOpeningCost = hasStoreRows ? acc.storeOpeningCost : acc.anyOpeningCost;
+      const totalClosingCost = hasStoreRows ? acc.storeClosingCost : acc.anyClosingCost;
+      const hasNeg = hasStoreRows ? acc.storeHasNegativeQty : acc.anyHasNegativeQty;
+
+      const classification: DeadStockClassification = hasNeg
+        ? 'NEGATIVE_ONLY_NO_STOCK'
+        : 'ZERO_OPENING_AND_CLOSING';
+
+      const pioTotals = pioByProduct.get(acc.productId);
+      const avgCostPrice =
+        acc.costPriceCount > 0 ? Number((acc.costPriceSum / acc.costPriceCount).toFixed(2)) : 0;
+
+      allDeadStock.push({
+        productId: acc.productId,
+        productName: acc.productName,
+        category: acc.category,
+        subCategory: acc.subCategory,
+        brand: acc.brand,
+        unit: acc.unit,
+        barcode: acc.barcode,
+        isActive: acc.isActiveAny,
+        storeCount: hasStoreRows ? acc.storeIds.size : acc.anySourceCount,
+        regions: Array.from(acc.regions).sort((a, b) => a.localeCompare(b)),
+        totalOpeningQty: Number(totalOpeningQty.toFixed(3)),
+        totalClosingQty: Number(totalClosingQty.toFixed(3)),
+        warehouseClosingQty: Number(acc.warehouseClosingQty.toFixed(3)),
+        totalOpeningCost: Number(totalOpeningCost.toFixed(2)),
+        totalClosingCost: Number(totalClosingCost.toFixed(2)),
+        avgCostPrice,
+        pioObservedQty: Number((pioTotals?.qty ?? 0).toFixed(3)),
+        pioObservedRevenue: Number((pioTotals?.revenue ?? 0).toFixed(2)),
+        pioActiveStores: pioTotals?.stores ?? 0,
+        classification,
+      });
+    }
+
+    allDeadStock.sort((a, b) => {
+      if (b.pioObservedRevenue !== a.pioObservedRevenue) {
+        return b.pioObservedRevenue - a.pioObservedRevenue;
+      }
+      if (b.storeCount !== a.storeCount) return b.storeCount - a.storeCount;
+      return a.productName.localeCompare(b.productName);
+    });
+
     const built: EvaluatedStockCache = {
       cacheKey,
       hasPioData: pio.hasData,
@@ -845,6 +1016,7 @@ class StockStore {
       matchedProductCount: matchedProductIds.size,
       allRows,
       allTransfers,
+      allDeadStock,
       categories,
       subCategoriesAll,
       subCategoriesByCategory,
@@ -890,6 +1062,7 @@ class StockStore {
           noSalesStockCount: 0,
           negativeStockCount: 0,
           zeroStockWithDemandCount: 0,
+          deadStockCount: 0,
           totalClosingCost: 0,
           totalShortageCost: 0,
           totalTransferableValue: 0,
@@ -902,6 +1075,8 @@ class StockStore {
         items: [],
         totalFilteredItems: 0,
         transferPlan: [],
+        deadStock: [],
+        totalDeadStockCount: 0,
       };
     }
 
@@ -1060,6 +1235,30 @@ class StockStore {
       ? evaluated.subCategoriesByCategory.get(categoryFilter) || []
       : evaluated.subCategoriesAll;
 
+    // Filter Dead Stock (evaluated across all stores) by region, category, subCategory, and search
+    const deadStock: DeadStockProduct[] = [];
+    let totalDeadStockCount = 0;
+    const deadStockCap = Math.max(limit, 1000);
+    for (const d of evaluated.allDeadStock) {
+      if (regionFilter && d.regions.length > 0 && !d.regions.includes(regionFilter)) continue;
+      if (categoryFilter && d.category !== categoryFilter) continue;
+      if (subCategoryFilter && d.subCategory !== subCategoryFilter) continue;
+      if (searchLower) {
+        const matches =
+          d.productName.toLowerCase().includes(searchLower) ||
+          d.productId.toLowerCase().includes(searchLower) ||
+          d.category.toLowerCase().includes(searchLower) ||
+          d.subCategory.toLowerCase().includes(searchLower) ||
+          d.brand.toLowerCase().includes(searchLower) ||
+          d.barcode.toLowerCase().includes(searchLower);
+        if (!matches) continue;
+      }
+      totalDeadStockCount += 1;
+      if (deadStock.length < deadStockCap) {
+        deadStock.push(d);
+      }
+    }
+
     const response: StockTransferResponse = {
       hasSnapshot: true,
       hasPioData: evaluated.hasPioData,
@@ -1080,6 +1279,7 @@ class StockStore {
         noSalesStockCount,
         negativeStockCount,
         zeroStockWithDemandCount,
+        deadStockCount: totalDeadStockCount,
         totalClosingCost: Number(totalClosingCost.toFixed(2)),
         totalShortageCost: Number(totalShortageCost.toFixed(2)),
         totalTransferableValue: Number(totalTransferableValue.toFixed(2)),
@@ -1092,6 +1292,8 @@ class StockStore {
       items,
       totalFilteredItems,
       transferPlan,
+      deadStock,
+      totalDeadStockCount,
     };
 
     // Keep bounded LRU cache of last 16 filter combinations for instant switching
@@ -1236,11 +1438,25 @@ class StockIngestJobManager {
           return ((h >>> 0) % 10000) / 10000;
         };
 
+        // Designate ~7% of catalog products as realistic Dead Stock (0 opening & 0 closing cost across all stores)
+        const deadStockProductIds = new Set<string>();
+        for (const prod of productsList) {
+          if (hashFloat(`DEAD|${prod.productId}`) < 0.07) {
+            deadStockProductIds.add(prod.productId);
+          }
+        }
+        if (deadStockProductIds.size < 4 && productsList.length >= 12) {
+          for (let i = productsList.length - 1; i >= 0 && deadStockProductIds.size < 5; i--) {
+            deadStockProductIds.add(productsList[i].productId);
+          }
+        }
+
         // 1. Add a Central Warehouse per region carrying buffer stock for ~65% of products
         regions.forEach((region, rIdx) => {
           const whId = `WH${900 + rIdx + 1}`;
           const whName = `${region.toUpperCase()} CENTRAL WAREHOUSE`;
           for (const prod of productsList) {
+            if (deadStockProductIds.has(prod.productId)) continue;
             const h = hashFloat(`WH|${region}|${prod.productId}`);
             if (h > 0.68) continue; // ~32% require inter-store transfer or vendor PO
             const prodAvgMrp = prod.mrpCount > 0 ? prod.mrpSum / prod.mrpCount : 0;
@@ -1283,8 +1499,45 @@ class StockIngestJobManager {
             const dKey = `${st.storeKey}\x1f${prod.productId}`;
             const demand = pio.demand.get(dKey);
             const h = hashFloat(`${st.storeKey}|${prod.productId}`);
+            const isDeadSample = deadStockProductIds.has(prod.productId);
 
-            // Skip some zero-demand store×product combinations
+            // Skip some zero-demand store×product combinations (keep dead stock listed across stores with 0 opening & 0 closing qty)
+            if (isDeadSample) {
+              if (h > 0.72) continue;
+              const prodAvgMrp = prod.mrpCount > 0 ? prod.mrpSum / prod.mrpCount : 0;
+              const refCost = prodAvgMrp > 0 ? Number((prodAvgMrp * 0.68).toFixed(2)) : 0;
+              const sourceId = st.storeCode || st.storeName;
+              const rowKey = `${sourceId}\x1f${prod.productId}`;
+              records.set(rowKey, {
+                rowKey,
+                productId: prod.productId,
+                productName: prod.name,
+                variantId: prod.productId,
+                barcode: prod.barcode || '',
+                categoryId: prod.category,
+                brandId: prod.brand,
+                productType: 'OTHER',
+                currentCostPrice: refCost,
+                isActive: true,
+                key: `S${sourceId}P${prod.productId}`,
+                sourceId,
+                sourceType: 'STORE',
+                sourceName: st.storeName,
+                stockOpening: 0,
+                stockOpeningCost: 0,
+                invoicedStock: 0,
+                netStockMovement: 0,
+                netStockValue: 0,
+                stockClosing: 0,
+                stockClosingCost: 0,
+                avgCostPrice: refCost,
+                itr: 0,
+                dsi: 0,
+                avgStockLevel: 0,
+              });
+              continue;
+            }
+
             if (!demand && h > 0.14) continue;
 
             const prodAvgMrp = prod.mrpCount > 0 ? prod.mrpSum / prod.mrpCount : 0;

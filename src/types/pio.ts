@@ -707,6 +707,33 @@ export interface StockStoreSummary {
   totalSurplusCost: number;
 }
 
+export type DeadStockClassification =
+  | 'ZERO_OPENING_AND_CLOSING'
+  | 'NEGATIVE_ONLY_NO_STOCK';
+
+export interface DeadStockProduct {
+  productId: string;
+  productName: string;
+  category: string;
+  subCategory: string;
+  brand: string;
+  unit: string;
+  barcode: string;
+  isActive: boolean;
+  storeCount: number;
+  regions: string[];
+  totalOpeningQty: number;
+  totalClosingQty: number;
+  warehouseClosingQty: number;
+  totalOpeningCost: number;
+  totalClosingCost: number;
+  avgCostPrice: number;
+  pioObservedQty: number;
+  pioObservedRevenue: number;
+  pioActiveStores: number;
+  classification: DeadStockClassification;
+}
+
 export interface StockTransferResponse {
   hasSnapshot: boolean;
   hasPioData: boolean;
@@ -723,6 +750,7 @@ export interface StockTransferResponse {
     noSalesStockCount: number;
     negativeStockCount: number;
     zeroStockWithDemandCount: number;
+    deadStockCount: number;
     totalClosingCost: number;
     totalShortageCost: number;
     totalTransferableValue: number;
@@ -735,6 +763,8 @@ export interface StockTransferResponse {
   items: StockCoverRow[];
   totalFilteredItems: number;
   transferPlan: InternalTransferSuggestion[];
+  deadStock: DeadStockProduct[];
+  totalDeadStockCount: number;
 }
 
 export interface BasketAnalysisResponse {
@@ -886,5 +916,6 @@ export type ExportListId =
   | 'cover-days-requirement'
   | 'stock-alerts'
   | 'stock-transfer-plan'
-  | 'stock-full-snapshot';
+  | 'stock-full-snapshot'
+  | 'stock-dead-stock';
 

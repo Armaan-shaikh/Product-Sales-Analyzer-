@@ -1364,6 +1364,79 @@ export async function buildListWorkbookBuffer(
       fileBase = `internal-transfer-plan-${dateSlug}-${coverDays}d-${scopeSlug}`;
       break;
     }
+
+    case 'stock-dead-stock': {
+      const coverDays = Math.round(Math.min(365, Math.max(1, params.coverDays ?? 30)));
+      const urgentDays = Math.round(Math.min(90, Math.max(1, params.urgentDays ?? 7)));
+      const data = stockStore.getAnalysis({
+        region: params.region,
+        category: params.category,
+        subCategory: params.subCategory,
+        coverDays,
+        urgentDays,
+        search: params.search,
+        limit: 20000,
+      });
+
+      const classLabel = (c: string) => {
+        if (c === 'NEGATIVE_ONLY_NO_STOCK') return 'Negative Qty Only (No Store Has Stock)';
+        return 'Zero Opening & Closing Qty (No Store Has Stock)';
+      };
+
+      addSingleListSheet(
+        wb,
+        'Dead Stock (Zero Qty)',
+        [
+          'Product ID',
+          'Product Name',
+          'Category',
+          'Sub Category',
+          'Brand',
+          'Unit',
+          'Barcode',
+          'Active Flag',
+          'Stores Listed',
+          'Regions',
+          'Total Opening Qty (All Stores)',
+          'Total Closing Qty (All Stores)',
+          'Warehouse Closing Qty',
+          'Total Opening Cost',
+          'Total Closing Cost',
+          'Master Cost Price',
+          'PIO Observed Qty',
+          'PIO Observed Revenue',
+          'PIO Selling Stores',
+          'Status',
+          'Report Date',
+        ],
+        data.deadStock.map((d) => [
+          d.productId,
+          d.productName,
+          d.category,
+          d.subCategory,
+          d.brand,
+          d.unit,
+          d.barcode,
+          d.isActive ? 'Active' : 'Inactive',
+          d.storeCount,
+          d.regions.join(', '),
+          d.totalOpeningQty,
+          d.totalClosingQty,
+          d.warehouseClosingQty,
+          d.totalOpeningCost,
+          d.totalClosingCost,
+          d.avgCostPrice,
+          d.pioObservedQty,
+          d.pioObservedRevenue,
+          d.pioActiveStores,
+          classLabel(d.classification),
+          data.snapshot?.reportDate || '',
+        ]),
+      );
+      const dateSlug = data.snapshot?.reportDate || 'snapshot';
+      fileBase = `dead-stock-zero-qty-${dateSlug}-${scopeSlug}`;
+      break;
+    }
   }
 
   const rawBuf = await wb.xlsx.writeBuffer();

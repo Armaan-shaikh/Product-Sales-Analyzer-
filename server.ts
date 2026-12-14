@@ -99,12 +99,14 @@ const VALID_EXPORT_LISTS = new Set<string>([
   'stock-alerts',
   'stock-transfer-plan',
   'stock-full-snapshot',
+  'stock-dead-stock',
 ]);
 
 const STOCK_EXPORT_LISTS = new Set<string>([
   'stock-alerts',
   'stock-transfer-plan',
   'stock-full-snapshot',
+  'stock-dead-stock',
 ]);
 
 function qStr(val: unknown): string | undefined {

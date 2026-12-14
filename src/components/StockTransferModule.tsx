@@ -9,6 +9,7 @@ import {
   FileSpreadsheet,
   Loader2,
   PackageCheck,
+  PackageX,
   Search,
   Sparkles,
   Store,
@@ -59,7 +60,13 @@ const DEFAULT_CHUNK_BYTES = 4 * 1024 * 1024;
 const COVER_PRESETS = [7, 15, 30, 45, 60, 90];
 const URGENT_PRESETS = [3, 5, 7, 10, 14];
 
-type ActiveViewTab = 'alerts' | 'transfers' | 'stores';
+type ActiveViewTab = 'alerts' | 'transfers' | 'stores' | 'dead-stock';
+type DeadStockFilterMode =
+  | 'ALL'
+  | 'ZERO_OPENING_AND_CLOSING'
+  | 'NEGATIVE_ONLY_NO_STOCK'
+  | 'HAD_PIO_SALES'
+  | 'ZERO_PIO_SALES';
 
 interface UploadProgressState {
   fileName: string;
@@ -94,6 +101,8 @@ export function StockTransferModule({
   const [searchInput, setSearchInput] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [activeTab, setActiveTab] = useState<ActiveViewTab>('alerts');
+  const [deadStockFilter, setDeadStockFilter] = useState<DeadStockFilterMode>('ALL');
+  const [deadStockSearch, setDeadStockSearch] = useState<string>('');
   const [showUploadPanel, setShowUploadPanel] = useState<boolean>(false);
 
   const [data, setData] = useState<StockTransferResponse | null>(null);
@@ -138,6 +147,8 @@ export function StockTransferModule({
     setStatusFilter('ALL');
     setSearchInput('');
     setDebouncedSearch('');
+    setDeadStockFilter('ALL');
+    setDeadStockSearch('');
     setShowUploadPanel(false);
     setData(null);
   }, [resetNonce]);
@@ -458,6 +469,70 @@ export function StockTransferModule({
         shortageCost: s.totalShortageCost,
       }));
   }, [data?.storeSummaries]);
+
+  const deadStockStats = useMemo(() => {
+    const list = data?.deadStock ?? [];
+    let zeroBoth = 0;
+    let negativeOnly = 0;
+    let hadPioSales = 0;
+    let zeroPioSales = 0;
+    for (const d of list) {
+      if (d.classification === 'NEGATIVE_ONLY_NO_STOCK') negativeOnly += 1;
+      else zeroBoth += 1;
+      if (d.pioObservedQty > 0 || d.pioObservedRevenue > 0) hadPioSales += 1;
+      else zeroPioSales += 1;
+    }
+    return {
+      total: list.length,
+      zeroBoth,
+      negativeOnly,
+      hadPioSales,
+      zeroPioSales,
+    };
+  }, [data?.deadStock]);
+
+  const filteredDeadStock = useMemo(() => {
+    const list = data?.deadStock ?? [];
+    const q = deadStockSearch.trim().toLowerCase();
+    return list.filter((d) => {
+      if (
+        deadStockFilter === 'ZERO_OPENING_AND_CLOSING' &&
+        d.classification !== 'ZERO_OPENING_AND_CLOSING'
+      ) {
+        return false;
+      }
+      if (
+        deadStockFilter === 'NEGATIVE_ONLY_NO_STOCK' &&
+        d.classification !== 'NEGATIVE_ONLY_NO_STOCK'
+      ) {
+        return false;
+      }
+      if (
+        deadStockFilter === 'HAD_PIO_SALES' &&
+        d.pioObservedQty <= 0 &&
+        d.pioObservedRevenue <= 0
+      ) {
+        return false;
+      }
+      if (
+        deadStockFilter === 'ZERO_PIO_SALES' &&
+        (d.pioObservedQty > 0 || d.pioObservedRevenue > 0)
+      ) {
+        return false;
+      }
+      if (q) {
+        return (
+          d.productName.toLowerCase().includes(q) ||
+          d.productId.toLowerCase().includes(q) ||
+          d.category.toLowerCase().includes(q) ||
+          d.subCategory.toLowerCase().includes(q) ||
+          d.brand.toLowerCase().includes(q) ||
+          d.barcode.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [data?.deadStock, deadStockFilter, deadStockSearch]);
 
   const statusMeta = (
     status: StockAlertStatus,
@@ -1069,6 +1144,21 @@ export function StockTransferModule({
                   ({formatNumber(data.storeSummaries.length)})
                 </span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('dead-stock')}
+                className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+                  activeTab === 'dead-stock'
+                    ? 'border-[#1C1C1A] text-[#1C1C1A]'
+                    : 'border-transparent text-[#5E5C56] hover:text-[#1C1C1A]'
+                }`}
+              >
+                Dead Stock
+                <span className="ml-2 font-mono text-xs text-[#5E5C56]">
+                  ({formatNumber(data.summary.deadStockCount)})
+                </span>
+              </button>
             </div>
 
             <div className="flex items-center gap-2 pb-2">
@@ -1115,6 +1205,21 @@ export function StockTransferModule({
                     subCategory: subCategoryFilter !== 'ALL' ? subCategoryFilter : undefined,
                     coverDays,
                     urgentDays,
+                  }}
+                />
+              )}
+              {activeTab === 'dead-stock' && (
+                <ExportXlsxButton
+                  list="stock-dead-stock"
+                  region={region}
+                  store="ALL"
+                  label="Export Dead Stock (.xlsx)"
+                  extraParams={{
+                    category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
+                    subCategory: subCategoryFilter !== 'ALL' ? subCategoryFilter : undefined,
+                    coverDays,
+                    urgentDays,
+                    search: deadStockSearch.trim() || undefined,
                   }}
                 />
               )}
@@ -1650,6 +1755,247 @@ export function StockTransferModule({
                 </div>
               </section>
             </div>
+          )}
+
+          {/* TAB 4: DEAD STOCK (ZERO OPENING & CLOSING QUANTITY ACROSS ALL STORES) */}
+          {activeTab === 'dead-stock' && (
+            <section className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
+              <div className="p-4 border-b border-[#ECEAE2] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-[#1C1C1A]">
+                    Dead Stock — Zero Opening &amp; Closing Quantity Across All Stores ({data.snapshot.reportDate})
+                  </h3>
+                  <p className="text-xs text-[#5E5C56] mt-0.5">
+                    Products present in the stock data that{' '}
+                    <strong className="text-[#1C1C1A]">not a single store</strong> has in stock (
+                    <span className="font-mono text-[#1C1C1A]">stockOpening ≤ 0</span> and{' '}
+                    <span className="font-mono text-[#1C1C1A]">stockClosing ≤ 0</span> across every store).
+                    {effectiveStore !== 'ALL' && (
+                      <span className="ml-1 text-[#0F766E] font-medium">
+                        (Evaluated network-wide across all stores.)
+                      </span>
+                    )}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-[#5E5C56] tabular-nums shrink-0">
+                  <span>
+                    Total: <strong className="text-[#1C1C1A]">{formatNumber(data.totalDeadStockCount)}</strong> SKUs
+                  </span>
+                  <span>·</span>
+                  <span>
+                    Zero Qty:{' '}
+                    <strong className="text-[#1C1C1A]">{formatNumber(deadStockStats.zeroBoth)}</strong>
+                  </span>
+                  {deadStockStats.negativeOnly > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>
+                        Neg Only:{' '}
+                        <strong className="text-[#B91C1C]">{formatNumber(deadStockStats.negativeOnly)}</strong>
+                      </span>
+                    </>
+                  )}
+                  <span>·</span>
+                  <span>
+                    Had PIO Sales:{' '}
+                    <strong className="text-[#B45309]">{formatNumber(deadStockStats.hadPioSales)}</strong>
+                  </span>
+                </div>
+              </div>
+
+              {/* Dead Stock Sub-Filters & Instant Search */}
+              <div className="p-4 border-b border-[#ECEAE2] bg-[#FAF9F5]/60 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'ALL', label: `All (${formatNumber(deadStockStats.total)})` },
+                      {
+                        id: 'ZERO_OPENING_AND_CLOSING',
+                        label: `Zero Opening & Closing Qty (${formatNumber(deadStockStats.zeroBoth)})`,
+                      },
+                      ...(deadStockStats.negativeOnly > 0
+                        ? [
+                            {
+                              id: 'NEGATIVE_ONLY_NO_STOCK' as DeadStockFilterMode,
+                              label: `Negative Qty Only (${formatNumber(deadStockStats.negativeOnly)})`,
+                            },
+                          ]
+                        : []),
+                      {
+                        id: 'HAD_PIO_SALES',
+                        label: `Had PIO Sales (${formatNumber(deadStockStats.hadPioSales)})`,
+                      },
+                      {
+                        id: 'ZERO_PIO_SALES',
+                        label: `Zero PIO Sales (${formatNumber(deadStockStats.zeroPioSales)})`,
+                      },
+                    ] as Array<{ id: DeadStockFilterMode; label: string }>
+                  ).map((btn) => (
+                    <button
+                      key={btn.id}
+                      type="button"
+                      onClick={() => setDeadStockFilter(btn.id)}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                        deadStockFilter === btn.id
+                          ? 'bg-[#1C1C1A] text-[#F6F5F0] border-[#1C1C1A]'
+                          : 'bg-white text-[#5E5C56] border-[#DDD9CE] hover:border-[#1C1C1A] hover:text-[#1C1C1A]'
+                      }`}
+                    >
+                      {btn.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative w-full lg:w-72">
+                  <Search className="w-3.5 h-3.5 text-[#5E5C56] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={deadStockSearch}
+                    onChange={(e) => setDeadStockSearch(e.target.value)}
+                    placeholder="Search dead stock product, ID, barcode…"
+                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-[#C6C1B5] rounded-lg text-[#1C1C1A] focus:outline-none focus:border-[#1C1C1A]"
+                  />
+                </div>
+              </div>
+
+              {filteredDeadStock.length === 0 ? (
+                <div className="p-12 text-center space-y-2">
+                  <PackageX className="w-7 h-7 text-[#5E5C56] mx-auto" />
+                  <p className="text-sm font-medium text-[#1C1C1A]">
+                    No dead stock products match the current filters.
+                  </p>
+                  <p className="text-xs text-[#5E5C56]">
+                    {data.totalDeadStockCount === 0
+                      ? 'Every product in this stock snapshot has positive opening or closing quantity in at least one store.'
+                      : 'Clear the category, sub-category, or search filters to view all zero-quantity products across all stores.'}
+                  </p>
+                </div>
+              ) : (
+                <div className={`overflow-x-auto transition-opacity ${refreshing ? 'opacity-70' : 'opacity-100'}`}>
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-[#DDD9CE] bg-[#FAF9F5] text-[11px] font-semibold uppercase tracking-wider text-[#5E5C56]">
+                        <th className="py-2.5 px-3">Product</th>
+                        <th className="py-2.5 px-3">Category / Sub-Category</th>
+                        <th className="py-2.5 px-3 text-right">Stores Checked</th>
+                        <th className="py-2.5 px-3 text-right">Opening Qty</th>
+                        <th className="py-2.5 px-3 text-right">Closing Qty</th>
+                        <th className="py-2.5 px-3 text-right">Warehouse Qty</th>
+                        <th className="py-2.5 px-3 text-right">PIO Sales (Observed)</th>
+                        <th className="py-2.5 px-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#ECEAE2] text-xs">
+                      {filteredDeadStock.map((item) => {
+                        const isNegOnly = item.classification === 'NEGATIVE_ONLY_NO_STOCK';
+                        return (
+                          <tr
+                            key={item.productId}
+                            className="bg-white hover:bg-[#FAF9F5] transition-colors"
+                          >
+                            <td className="py-3 px-3 align-top max-w-[260px]">
+                              <div className="font-semibold text-[#1C1C1A] truncate" title={item.productName}>
+                                {item.productName}
+                              </div>
+                              <div className="text-[11px] text-[#5E5C56] font-mono truncate">
+                                ID {item.productId}
+                                {item.barcode ? ` · ${item.barcode}` : ''}
+                                {!item.isActive ? ' · Inactive' : ''}
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-3 align-top max-w-[220px]">
+                              <div className="font-medium text-[#1C1C1A] truncate">{item.category}</div>
+                              <div className="text-[11px] text-[#5E5C56] truncate">
+                                {item.subCategory}
+                                {item.brand && item.brand !== 'Unbranded' ? ` · ${item.brand}` : ''}
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-3 align-top text-right font-mono tabular-nums whitespace-nowrap">
+                              <div className="font-semibold text-[#1C1C1A]">
+                                {formatNumber(item.storeCount)}{' '}
+                                {item.storeCount === 1 ? 'store' : 'stores'} (0 in stock)
+                              </div>
+                              {item.regions.length > 0 && (
+                                <div
+                                  className="text-[11px] text-[#5E5C56] font-sans max-w-[170px] truncate ml-auto"
+                                  title={item.regions.join(', ')}
+                                >
+                                  {item.regions.join(', ')}
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-3 px-3 align-top text-right font-mono tabular-nums whitespace-nowrap text-[#5E5C56]">
+                              {formatQuantity(item.totalOpeningQty, item.unit)}
+                            </td>
+
+                            <td className="py-3 px-3 align-top text-right font-mono font-bold tabular-nums whitespace-nowrap text-[#B91C1C]">
+                              {formatQuantity(item.totalClosingQty, item.unit)}
+                            </td>
+
+                            <td className="py-3 px-3 align-top text-right font-mono tabular-nums whitespace-nowrap">
+                              {item.warehouseClosingQty > 0 ? (
+                                <span className="font-semibold text-[#0F766E]">
+                                  {formatQuantity(item.warehouseClosingQty, item.unit)}
+                                </span>
+                              ) : (
+                                <span className="text-[#8A877F]">0</span>
+                              )}
+                            </td>
+
+                            <td className="py-3 px-3 align-top text-right font-mono tabular-nums whitespace-nowrap">
+                              {item.pioObservedQty > 0 || item.pioObservedRevenue > 0 ? (
+                                <>
+                                  <div className="text-[#1C1C1A] font-medium">
+                                    {formatQuantity(item.pioObservedQty, item.unit)}
+                                  </div>
+                                  <div className="text-[11px] text-[#5E5C56]">
+                                    {formatCurrency(item.pioObservedRevenue, currencySymbol)} ·{' '}
+                                    {item.pioActiveStores} st
+                                  </div>
+                                </>
+                              ) : (
+                                <span className="text-[#8A877F]">No PIO sales</span>
+                              )}
+                            </td>
+
+                            <td className="py-3 px-3 align-top whitespace-nowrap">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`w-2 h-2 rounded-full shrink-0 ${
+                                    isNegOnly ? 'bg-[#B91C1C]' : 'bg-[#5E5C56]'
+                                  }`}
+                                />
+                                <span
+                                  className={`text-[11px] font-semibold tracking-wide ${
+                                    isNegOnly ? 'text-[#B91C1C]' : 'text-[#1C1C1A]'
+                                  }`}
+                                >
+                                  {isNegOnly ? 'NEGATIVE QTY ONLY' : 'ZERO QTY ALL STORES'}
+                                </span>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {data.totalDeadStockCount > data.deadStock.length && (
+                <div className="px-4 py-2.5 bg-[#FAF9F5] border-t border-[#ECEAE2] text-xs text-[#5E5C56] flex items-center justify-between">
+                  <span>
+                    Showing {formatNumber(data.deadStock.length)} of{' '}
+                    {formatNumber(data.totalDeadStockCount)} dead stock products.
+                  </span>
+                  <span className="font-mono">Use Export Dead Stock (.xlsx) to download full list</span>
+                </div>
+              )}
+            </section>
           )}
         </>
       )}
