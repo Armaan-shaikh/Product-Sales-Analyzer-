@@ -15,7 +15,16 @@ import type {
   StockStoreSummary,
   StockTransferResponse,
 } from '../src/types/pio.ts';
+import { isClosedStoreName } from './schema.ts';
 import { analyticsStore } from './store.ts';
+
+const MERGED_PISTA_CANONICAL_KEY = '__MERGED_PISTA_CALIFORNIA_AKBARI__';
+const MERGED_PISTA_DISPLAY_NAME = 'Pista California + Pista Akbari';
+
+function isMergedPistaProductName(name: string): boolean {
+  const normalized = name.trim().toLowerCase().replace(/\s+/g, ' ');
+  return normalized === 'pista california' || normalized === 'pista akbari';
+}
 
 interface StockRecord {
   rowKey: string;
@@ -291,7 +300,13 @@ class StockStore {
       isSample?: boolean;
     },
   ): StockSnapshotMeta {
-    this.records = records;
+    // Exclude any stores with "(closed)" in their name
+    const activeRecords = new Map<string, StockRecord>();
+    for (const [k, rec] of records.entries()) {
+      if (isClosedStoreName(rec.sourceName)) continue;
+      activeRecords.set(k, rec);
+    }
+    this.records = activeRecords;
 
     const storeIds = new Set<string>();
     const warehouseIds = new Set<string>();
@@ -301,8 +316,8 @@ class StockStore {
     let negativeStockRows = 0;
     let zeroStockRows = 0;
 
-    for (const rec of records.values()) {
-      productIds.add(rec.productId);
+    for (const rec of activeRecords.values()) {
+      productIds.add(isMergedPistaProductName(rec.productName) ? MERGED_PISTA_CANONICAL_KEY : rec.productId);
       const isWh = rec.sourceType.toUpperCase() !== 'STORE';
       if (isWh) warehouseIds.add(rec.sourceId);
       else storeIds.add(rec.sourceId);
@@ -323,12 +338,16 @@ class StockStore {
         if (st.storeCode) byCode.set(st.storeCode.trim().toLowerCase(), st.storeKey);
         byName.set(normStoreName(st.storeName), st.storeKey);
       }
-      for (const rec of records.values()) {
+      for (const rec of activeRecords.values()) {
         const sk =
           byCode.get(rec.sourceId.trim().toLowerCase()) ||
           byName.get(normStoreName(rec.sourceName));
         if (sk) matchedStores.add(sk);
-        if (pio.products.has(rec.productId)) matchedProducts.add(rec.productId);
+        if (pio.products.has(rec.productId)) {
+          matchedProducts.add(
+            isMergedPistaProductName(rec.productName) ? MERGED_PISTA_CANONICAL_KEY : rec.productId,
+          );
+        }
       }
     }
 
@@ -338,7 +357,7 @@ class StockStore {
       fileName: info.fileName,
       fileSizeBytes: info.fileSizeBytes,
       uploadedAt: new Date().toISOString(),
-      rowCount: records.size,
+      rowCount: activeRecords.size,
       storeCount: storeIds.size,
       warehouseCount: warehouseIds.size,
       productCount: productIds.size,
@@ -438,8 +457,226 @@ class StockStore {
       list.push(entry);
     };
 
-    // 1. Evaluate every record present in the Opening & Closing Stock report
+    // Identify all product IDs representing "Pista California" or "Pista Akbari" across PIO & Stock
+    // so Stock Management treats them as a single unified product unit.
+    const mergedPistaOrigIds = new Set<string>();
+    let mergedPistaPioMeta:
+      | {
+          name: string;
+          category: string;
+          subCategory: string;
+          brand: string;
+          unit: string;
+          barcode: string;
+        }
+      | undefined;
+
+    for (const p of pio.products.values()) {
+      if (isMergedPistaProductName(p.name)) {
+        mergedPistaOrigIds.add(p.productId);
+        // Prefer Pista California metadata if present, else Pista Akbari
+        if (
+          !mergedPistaPioMeta ||
+          p.name.trim().toLowerCase().replace(/\s+/g, ' ') === 'pista california'
+        ) {
+          mergedPistaPioMeta = {
+            name: MERGED_PISTA_DISPLAY_NAME,
+            category: p.category,
+            subCategory: p.subCategory,
+            brand: p.brand,
+            unit: p.unit,
+            barcode: p.barcode,
+          };
+        }
+      }
+    }
     for (const rec of this.records.values()) {
+      if (isClosedStoreName(rec.sourceName)) continue;
+      const pioProd = pio.products.get(rec.productId);
+      if (
+        isMergedPistaProductName(rec.productName) ||
+        (pioProd && isMergedPistaProductName(pioProd.name))
+      ) {
+        mergedPistaOrigIds.add(rec.productId);
+      }
+    }
+
+    const mergedPistaDisplayId =
+      mergedPistaOrigIds.size > 0
+        ? Array.from(mergedPistaOrigIds)
+            .sort((a, b) => a.localeCompare(b))
+            .join(' + ')
+        : 'PISTA-COMBINED';
+
+    // Combine PIO demand for Pista California + Pista Akbari per store
+    const mergedPistaDemandByStore = new Map<
+      string,
+      {
+        storeKey: string;
+        storeCode: string;
+        storeName: string;
+        region: string;
+        observedDays: number;
+        observedQty: number;
+        observedRevenue: number;
+        dailyAvgQty: number;
+        adjustedDailyQty: number;
+        momentumWeightedSum: number;
+        momentumWeight: number;
+        safetyWeightedSum: number;
+        safetyWeight: number;
+      }
+    >();
+    if (pio.hasData && mergedPistaOrigIds.size > 0) {
+      for (const d of pio.demand.values()) {
+        if (!mergedPistaOrigIds.has(d.productId)) continue;
+        if (isClosedStoreName(d.storeName)) continue;
+        let acc = mergedPistaDemandByStore.get(d.storeKey);
+        if (!acc) {
+          acc = {
+            storeKey: d.storeKey,
+            storeCode: d.storeCode,
+            storeName: d.storeName,
+            region: d.region,
+            observedDays: d.observedDays,
+            observedQty: 0,
+            observedRevenue: 0,
+            dailyAvgQty: 0,
+            adjustedDailyQty: 0,
+            momentumWeightedSum: 0,
+            momentumWeight: 0,
+            safetyWeightedSum: 0,
+            safetyWeight: 0,
+          };
+          mergedPistaDemandByStore.set(d.storeKey, acc);
+        }
+        acc.observedDays = Math.max(acc.observedDays, d.observedDays);
+        acc.observedQty += d.observedQty;
+        acc.observedRevenue += d.observedRevenue;
+        acc.dailyAvgQty += d.dailyAvgQty;
+        acc.adjustedDailyQty += d.dailyAvgQty * d.trendFactor;
+        const mWeight = d.observedRevenue > 0 ? d.observedRevenue : Math.max(0.001, d.observedQty);
+        acc.momentumWeightedSum += d.momentumPct * mWeight;
+        acc.momentumWeight += mWeight;
+        const sWeight = Math.max(0.001, d.observedQty);
+        acc.safetyWeightedSum += d.safetyBufferPct * sWeight;
+        acc.safetyWeight += sWeight;
+      }
+    }
+
+    // Build effective stock records: exclude (closed) stores and merge Pista California + Pista Akbari per store/warehouse
+    const effectiveRecords: Array<StockRecord & { isMergedPista?: boolean }> = [];
+    const mergedPistaStockBySource = new Map<
+      string,
+      {
+        rec: StockRecord & { isMergedPista: true };
+        barcodes: Set<string>;
+        costWeightedSum: number;
+        costWeight: number;
+        posCostSum: number;
+        posCostCount: number;
+        currCostSum: number;
+        currCostCount: number;
+      }
+    >();
+
+    for (const rec of this.records.values()) {
+      if (isClosedStoreName(rec.sourceName)) continue;
+
+      if (!mergedPistaOrigIds.has(rec.productId)) {
+        effectiveRecords.push(rec);
+        continue;
+      }
+
+      const sourceBucketKey = `${rec.sourceType.toUpperCase()}\x1f${rec.sourceId || normStoreName(rec.sourceName)}`;
+      let bucket = mergedPistaStockBySource.get(sourceBucketKey);
+      if (!bucket) {
+        const cloned: StockRecord & { isMergedPista: true } = {
+          ...rec,
+          rowKey: `${rec.sourceId || normStoreName(rec.sourceName)}\x1f${MERGED_PISTA_CANONICAL_KEY}`,
+          productId: mergedPistaDisplayId,
+          productName: MERGED_PISTA_DISPLAY_NAME,
+          variantId: mergedPistaDisplayId,
+          key: `MERGED_PISTA_${rec.sourceId || normStoreName(rec.sourceName)}`,
+          isMergedPista: true,
+        };
+        const barcodes = new Set<string>();
+        if (rec.barcode) barcodes.add(rec.barcode);
+        const w = rec.stockClosing > 0 ? rec.stockClosing : 0;
+        const unitC =
+          rec.avgCostPrice > 0
+            ? rec.avgCostPrice
+            : rec.currentCostPrice > 0
+              ? rec.currentCostPrice
+              : 0;
+        bucket = {
+          rec: cloned,
+          barcodes,
+          costWeightedSum: w > 0 && unitC > 0 ? unitC * w : 0,
+          costWeight: w > 0 && unitC > 0 ? w : 0,
+          posCostSum: unitC > 0 ? unitC : 0,
+          posCostCount: unitC > 0 ? 1 : 0,
+          currCostSum: rec.currentCostPrice > 0 ? rec.currentCostPrice : 0,
+          currCostCount: rec.currentCostPrice > 0 ? 1 : 0,
+        };
+        mergedPistaStockBySource.set(sourceBucketKey, bucket);
+      } else {
+        const target = bucket.rec;
+        target.isActive = target.isActive || rec.isActive;
+        target.stockOpening += rec.stockOpening;
+        target.stockOpeningCost += rec.stockOpeningCost;
+        target.invoicedStock += rec.invoicedStock;
+        target.netStockMovement += rec.netStockMovement;
+        target.netStockValue += rec.netStockValue;
+        target.stockClosing += rec.stockClosing;
+        target.stockClosingCost += rec.stockClosingCost;
+        target.avgStockLevel += rec.avgStockLevel;
+        if (rec.barcode) bucket.barcodes.add(rec.barcode);
+        const w = rec.stockClosing > 0 ? rec.stockClosing : 0;
+        const unitC =
+          rec.avgCostPrice > 0
+            ? rec.avgCostPrice
+            : rec.currentCostPrice > 0
+              ? rec.currentCostPrice
+              : 0;
+        if (w > 0 && unitC > 0) {
+          bucket.costWeightedSum += unitC * w;
+          bucket.costWeight += w;
+        }
+        if (unitC > 0) {
+          bucket.posCostSum += unitC;
+          bucket.posCostCount += 1;
+        }
+        if (rec.currentCostPrice > 0) {
+          bucket.currCostSum += rec.currentCostPrice;
+          bucket.currCostCount += 1;
+        }
+      }
+    }
+
+    for (const bucket of mergedPistaStockBySource.values()) {
+      const r = bucket.rec;
+      r.barcode = Array.from(bucket.barcodes).join(', ');
+      r.avgCostPrice =
+        r.stockClosing > 0 && r.stockClosingCost > 0
+          ? r.stockClosingCost / r.stockClosing
+          : bucket.costWeight > 0
+            ? bucket.costWeightedSum / bucket.costWeight
+            : bucket.posCostCount > 0
+              ? bucket.posCostSum / bucket.posCostCount
+              : 0;
+      r.currentCostPrice =
+        bucket.currCostCount > 0 ? bucket.currCostSum / bucket.currCostCount : r.avgCostPrice;
+      r.itr =
+        r.avgStockLevel > 0 && r.invoicedStock < 0
+          ? Math.abs(r.invoicedStock) / r.avgStockLevel
+          : 0;
+      r.dsi = r.itr > 0 ? 1 / r.itr : 0;
+      effectiveRecords.push(r);
+    }
+
+    // 1. Evaluate every record present in the Opening & Closing Stock report
+    for (const rec of effectiveRecords) {
       const isWarehouse = rec.sourceType.toUpperCase() !== 'STORE';
       const pioStore = isWarehouse
         ? undefined
@@ -455,15 +692,59 @@ class StockStore {
 
       if (pioStore) matchedStoreIds.add(pioStore.storeKey);
 
-      const pioProd = pio.products.get(rec.productId);
+      const isMergedPista = Boolean(rec.isMergedPista);
+      const pioProd = isMergedPista ? mergedPistaPioMeta : pio.products.get(rec.productId);
       if (pioProd) matchedProductIds.add(rec.productId);
 
-      const demandKey = `${storeKey}\x1f${rec.productId}`;
+      const demandKey = `${storeKey}\x1f${isMergedPista ? MERGED_PISTA_CANONICAL_KEY : rec.productId}`;
       seenStoreProductKeys.add(demandKey);
-      const demand = pioStore ? pio.demand.get(demandKey) : undefined;
+
+      let demand:
+        | {
+            observedDays: number;
+            observedQty: number;
+            observedRevenue: number;
+            dailyAvgQty: number;
+            trendFactor: number;
+            momentumPct: number;
+            trend: ForecastTrendLabel;
+            safetyBufferPct: number;
+            avgPricePerUnit: number;
+          }
+        | undefined;
+
+      if (pioStore) {
+        if (isMergedPista) {
+          const mp = mergedPistaDemandByStore.get(storeKey);
+          if (mp) {
+            const momentumPct = mp.momentumWeight > 0 ? mp.momentumWeightedSum / mp.momentumWeight : 0;
+            const trend: ForecastTrendLabel =
+              momentumPct >= 8 ? 'Growing' : momentumPct <= -8 ? 'Softening' : 'Stable';
+            const safetyBufferPct =
+              mp.safetyWeight > 0 ? Math.round(mp.safetyWeightedSum / mp.safetyWeight) : 12;
+            const trendFactor = mp.dailyAvgQty > 0 ? mp.adjustedDailyQty / mp.dailyAvgQty : 1;
+            const avgPricePerUnit = mp.observedQty > 0 ? mp.observedRevenue / mp.observedQty : 0;
+            demand = {
+              observedDays: mp.observedDays,
+              observedQty: mp.observedQty,
+              observedRevenue: mp.observedRevenue,
+              dailyAvgQty: mp.dailyAvgQty,
+              trendFactor,
+              momentumPct,
+              trend,
+              safetyBufferPct,
+              avgPricePerUnit,
+            };
+          }
+        } else {
+          demand = pio.demand.get(demandKey);
+        }
+      }
 
       const unit = pioProd?.unit || (rec.productType && rec.productType !== 'OTHER' ? rec.productType : 'PCS');
-      const productName = rec.productName || pioProd?.name || `Product ${rec.productId}`;
+      const productName = isMergedPista
+        ? MERGED_PISTA_DISPLAY_NAME
+        : rec.productName || pioProd?.name || `Product ${rec.productId}`;
       const category = pioProd?.category || (rec.categoryId ? `Category ${rec.categoryId}` : 'Uncategorized');
       const subCategory = pioProd?.subCategory || 'Uncategorized';
       const brand = pioProd?.brand || (rec.brandId ? `Brand ${rec.brandId}` : 'Unbranded');
@@ -681,6 +962,8 @@ class StockStore {
     if (pio.hasData && matchedStoreIds.size > 0) {
       for (const [demandKey, d] of pio.demand.entries()) {
         if (!matchedStoreIds.has(d.storeKey)) continue;
+        if (isClosedStoreName(d.storeName)) continue;
+        if (mergedPistaOrigIds.has(d.productId)) continue; // handled as unified single unit below
         if (seenStoreProductKeys.has(demandKey)) continue;
         if (d.dailyAvgQty <= 0) continue;
 
@@ -737,6 +1020,77 @@ class StockStore {
           suggestedTransferQty: 0,
           actionLabel: 'Vendor PO Needed',
           reason: `Active PIO seller (${formatQtyShort(d.dailyAvgQty, unit)}/day over ${d.observedDays}d) is absent from the closing stock file (0 stock on hand).`,
+        });
+      }
+
+      // Check unified Pista California + Pista Akbari demand missing completely from a matched store's stock file
+      for (const mp of mergedPistaDemandByStore.values()) {
+        if (!matchedStoreIds.has(mp.storeKey)) continue;
+        const mergedKey = `${mp.storeKey}\x1f${MERGED_PISTA_CANONICAL_KEY}`;
+        if (seenStoreProductKeys.has(mergedKey)) continue;
+        if (mp.dailyAvgQty <= 0) continue;
+
+        const unit = mergedPistaPioMeta?.unit || 'Kilogram';
+        const momentumPct = mp.momentumWeight > 0 ? mp.momentumWeightedSum / mp.momentumWeight : 0;
+        const trend: ForecastTrendLabel =
+          momentumPct >= 8 ? 'Growing' : momentumPct <= -8 ? 'Softening' : 'Stable';
+        const safetyBufferPct =
+          mp.safetyWeight > 0 ? Math.round(mp.safetyWeightedSum / mp.safetyWeight) : 12;
+        const adjustedDailyQty = mp.adjustedDailyQty;
+        const targetCoverQty = roundQty(
+          adjustedDailyQty * coverDays * (1 + safetyBufferPct / 100),
+          unit,
+        );
+        const avgPrice = mp.observedQty > 0 ? mp.observedRevenue / mp.observedQty : 0;
+        const unitCost = avgPrice > 0 ? avgPrice * 0.72 : 0;
+        const shortageCost = Number((targetCoverQty * unitCost).toFixed(2));
+
+        allRows.push({
+          rowKey: `MISSING\x1f${mp.storeKey}\x1f${MERGED_PISTA_CANONICAL_KEY}`,
+          storeKey: mp.storeKey,
+          storeId: mp.storeCode,
+          storeName: mp.storeName,
+          sourceType: 'STORE',
+          region: mp.region,
+          productId: mergedPistaDisplayId,
+          productName: MERGED_PISTA_DISPLAY_NAME,
+          category: mergedPistaPioMeta?.category || 'Uncategorized',
+          subCategory: mergedPistaPioMeta?.subCategory || 'Uncategorized',
+          brand: mergedPistaPioMeta?.brand || 'Unbranded',
+          unit,
+          barcode: mergedPistaPioMeta?.barcode || '',
+          isActive: true,
+          stockOpening: 0,
+          stockOpeningCost: 0,
+          invoicedStock: 0,
+          netStockMovement: 0,
+          netStockValue: 0,
+          stockClosing: 0,
+          stockClosingCost: 0,
+          avgCostPrice: Number(unitCost.toFixed(2)),
+          itr: 0,
+          dsi: 0,
+          avgStockLevel: 0,
+          observedDays: mp.observedDays,
+          observedQty: Number(mp.observedQty.toFixed(3)),
+          observedRevenue: Number(mp.observedRevenue.toFixed(2)),
+          dailyAvgQty: Number(mp.dailyAvgQty.toFixed(3)),
+          adjustedDailyQty: Number(adjustedDailyQty.toFixed(3)),
+          momentumPct: Number(momentumPct.toFixed(1)),
+          trend,
+          safetyBufferPct,
+          targetCoverQty,
+          currentCoverDays: 0,
+          shortageQty: targetCoverQty,
+          surplusQty: 0,
+          shortageCost,
+          status: 'IMMEDIATE_TRANSFER',
+          bestDonorStoreName: null,
+          bestDonorRegion: null,
+          bestDonorAvailableQty: 0,
+          suggestedTransferQty: 0,
+          actionLabel: 'Vendor PO Needed',
+          reason: `Active PIO seller (${formatQtyShort(mp.dailyAvgQty, unit)}/day combined over ${mp.observedDays}d) is absent from the closing stock file (0 stock on hand).`,
         });
       }
     }
@@ -939,17 +1293,19 @@ class StockStore {
     }
 
     // Build PIO per-product totals once for Dead Stock sales context
-    const pioByProduct = new Map<string, { qty: number; revenue: number; stores: number }>();
+    const pioByProduct = new Map<string, { qty: number; revenue: number; storeKeys: Set<string> }>();
     if (pio.hasData) {
       for (const d of pio.demand.values()) {
-        let entry = pioByProduct.get(d.productId);
+        if (isClosedStoreName(d.storeName)) continue;
+        const pid = mergedPistaOrigIds.has(d.productId) ? mergedPistaDisplayId : d.productId;
+        let entry = pioByProduct.get(pid);
         if (!entry) {
-          entry = { qty: 0, revenue: 0, stores: 0 };
-          pioByProduct.set(d.productId, entry);
+          entry = { qty: 0, revenue: 0, storeKeys: new Set<string>() };
+          pioByProduct.set(pid, entry);
         }
         entry.qty += d.observedQty;
         entry.revenue += d.observedRevenue;
-        if (d.observedQty > 0 || d.observedRevenue > 0) entry.stores += 1;
+        if (d.observedQty > 0 || d.observedRevenue > 0) entry.storeKeys.add(d.storeKey);
       }
     }
 
@@ -995,7 +1351,7 @@ class StockStore {
         avgCostPrice,
         pioObservedQty: Number((pioTotals?.qty ?? 0).toFixed(3)),
         pioObservedRevenue: Number((pioTotals?.revenue ?? 0).toFixed(2)),
-        pioActiveStores: pioTotals?.stores ?? 0,
+        pioActiveStores: pioTotals?.storeKeys.size ?? 0,
         classification,
       });
     }
@@ -1323,6 +1679,7 @@ function buildStockRecordFromCells(
   const sourceId = cleanStr(get('sourceId'));
   const sourceName = cleanStr(get('sourceName'));
   if (!productId || (!sourceId && !sourceName)) return null;
+  if (isClosedStoreName(sourceName)) return null;
 
   const keyStr = cleanStr(get('key')) || `S${sourceId || normStoreName(sourceName)}P${productId}`;
   const rowKey = `${sourceId || normStoreName(sourceName)}\x1f${productId}`;

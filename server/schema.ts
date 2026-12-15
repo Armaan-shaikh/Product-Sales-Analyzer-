@@ -514,3 +514,8 @@ export function getWeekdayInfo(isoDate: string): { index: number; label: string 
   if (weekdayCache.size < 1000) weekdayCache.set(isoDate, info);
   return info;
 }
+
+export function isClosedStoreName(name: string): boolean {
+  return /\(\s*closed\s*\)/i.test(name);
+}
+
