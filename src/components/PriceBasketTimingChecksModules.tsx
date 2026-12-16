@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -10,12 +10,22 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { AlertTriangle, CheckCircle2, Download, Info, ShieldAlert } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronRight,
+  Download,
+  Info,
+  Search,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
 import type {
   AnalysisSettings,
   BasketAnalysisResponse,
   DataChecksResponse,
   TimingAnalysisResponse,
+  WorkspaceOverview,
 } from '../types/pio.ts';
 import {
   apiJson,
@@ -27,6 +37,7 @@ import {
   formatShortDate,
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
+import { SearchableSelect } from './SearchableSelect.tsx';
 
 /* ==========================================================================
    PRODUCT BUNDLES & BASKET ANALYSIS MODULE
@@ -43,6 +54,17 @@ export function BasketBundlesModule({
   const [minCo, setMinCo] = useState(3);
   const [data, setData] = useState<BasketAnalysisResponse | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const minCoOptions = useMemo(
+    () => [
+      { value: '2', label: '2+ bills' },
+      { value: '3', label: '3+ bills' },
+      { value: '5', label: '5+ bills' },
+      { value: '10', label: '10+ bills' },
+      { value: '25', label: '25+ bills' },
+    ],
+    [],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -69,14 +91,14 @@ export function BasketBundlesModule({
     <div className="space-y-6">
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Distinct Orders Grouped</div>
+          <div className="text-xs text-[#5E5C56]">Total Bills Checked</div>
           <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
             {formatNumber(data.totalOrdersAnalyzed)}
           </div>
-          <div className="text-xs text-[#5E5C56] mt-0.5">grouped by Order ID before pairing</div>
+          <div className="text-xs text-[#5E5C56] mt-0.5">grouped by Bill ID</div>
         </div>
         <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Multi-Item Baskets</div>
+          <div className="text-xs text-[#5E5C56]">Bills with 2+ Items</div>
           <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
             {formatNumber(data.multiItemOrders)}
           </div>
@@ -87,22 +109,22 @@ export function BasketBundlesModule({
                 : 0,
               1,
             )}{' '}
-            of total orders
+            of all bills
           </div>
         </div>
         <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Avg Distinct SKUs / Order</div>
+          <div className="text-xs text-[#5E5C56]">Avg Items per Bill</div>
           <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
             {data.avgItemsPerOrder.toFixed(2)}
           </div>
-          <div className="text-xs text-[#5E5C56] mt-0.5">unique products per basket</div>
+          <div className="text-xs text-[#5E5C56] mt-0.5">different items in a bill</div>
         </div>
         <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Avg Basket Value</div>
+          <div className="text-xs text-[#5E5C56]">Average Bill Value</div>
           <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
             {formatCurrencyExact(data.avgBasketValue, currencySymbol)}
           </div>
-          <div className="text-xs text-[#5E5C56] mt-0.5">gross sales per invoice</div>
+          <div className="text-xs text-[#5E5C56] mt-0.5">average sales per bill</div>
         </div>
       </div>
 
@@ -112,10 +134,10 @@ export function BasketBundlesModule({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                Explicit Bundle Sales (from Workbook Bundle Field)
+                Bundle &amp; Gift Pack Sales
               </h3>
               <p className="text-xs text-[#5E5C56] mt-0.5">
-                Orders tagged with bundle labels such as Gift Hamper, showing revenue and top component items
+                Bills marked with bundle names (like gift hampers), showing sales and top items inside them
               </p>
             </div>
             <ExportXlsxButton
@@ -137,8 +159,8 @@ export function BasketBundlesModule({
                   <div>
                     <div className="text-base font-semibold text-[#1C1C1A]">{b.bundleName}</div>
                     <div className="text-xs text-[#5E5C56] font-mono">
-                      {formatNumber(b.orders)} orders · {formatNumber(b.lines)} component lines ·{' '}
-                      {formatPct(b.shareOfTotalRevenuePct, 2)} of scope sales
+                      {formatNumber(b.orders)} bills · {formatNumber(b.lines)} items ·{' '}
+                      {formatPct(b.shareOfTotalRevenuePct, 2)} of sales
                     </div>
                   </div>
                   <div className="text-right font-mono tabular-nums">
@@ -176,29 +198,26 @@ export function BasketBundlesModule({
         <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-[#1C1C1A]">
-              Products Frequently Purchased Together (Order-Grouped)
+              Products Often Bought Together
             </h3>
             <p className="text-xs text-[#5E5C56]">
-              Line items grouped by Order ID before counting pairwise co-occurrences, support, confidence, and lift
+              Pairs of products that customers frequently buy in the same bill
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs">
             <div className="flex items-center gap-2">
               <label htmlFor="min-co" className="text-[#5E5C56]">
-                Min Co-Occurrences:
+                Min Shared Bills:
               </label>
-              <select
+              <SearchableSelect
                 id="min-co"
-                value={minCo}
-                onChange={(e) => setMinCo(Number(e.target.value))}
-                className="px-2.5 py-1 bg-white border border-[#DDD9CE] rounded-md font-mono"
-              >
-                <option value={2}>2+</option>
-                <option value={3}>3+</option>
-                <option value={5}>5+</option>
-                <option value={10}>10+</option>
-                <option value={25}>25+</option>
-              </select>
+                ariaLabel="Minimum shared bills"
+                value={String(minCo)}
+                onChange={(val) => setMinCo(Number(val))}
+                options={minCoOptions}
+                variant="compact"
+                className="w-[110px] font-mono"
+              />
             </div>
             <ExportXlsxButton
               list="basket-pairs"
@@ -216,19 +235,19 @@ export function BasketBundlesModule({
               <tr className="border-b border-[#DDD9CE] bg-[#FAF9F5] text-xs font-medium text-[#5E5C56]">
                 <th className="py-2.5 px-4">Product A</th>
                 <th className="py-2.5 px-4">Product B</th>
-                <th className="py-2.5 px-3 text-right">Shared Orders</th>
-                <th className="py-2.5 px-3 text-right">Support</th>
-                <th className="py-2.5 px-3 text-right">Conf (A→B)</th>
-                <th className="py-2.5 px-3 text-right">Conf (B→A)</th>
-                <th className="py-2.5 px-3 text-right">Lift</th>
-                <th className="py-2.5 px-4 text-right">Basket Revenue</th>
+                <th className="py-2.5 px-3 text-right">Shared Bills</th>
+                <th className="py-2.5 px-3 text-right">% of All Bills</th>
+                <th className="py-2.5 px-3 text-right">If A Bought → B %</th>
+                <th className="py-2.5 px-3 text-right">If B Bought → A %</th>
+                <th className="py-2.5 px-3 text-right">Pair Strength</th>
+                <th className="py-2.5 px-4 text-right">Combined Sales</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EFECE5]">
               {data.pairs.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-8 text-center text-sm text-[#5E5C56]">
-                    No product pairs met the minimum co-occurrence threshold in this scope.
+                    No product pairs met the minimum shared bills filter here.
                   </td>
                 </tr>
               ) : (
@@ -320,45 +339,45 @@ export function TimingAnalysisModule({
       <div className="p-4 rounded-xl bg-white border border-[#DDD9CE] text-xs text-[#5E5C56] flex items-start gap-2.5">
         <Info className="w-4 h-4 text-[#1C1C1A] shrink-0 mt-0.5" />
         <div>
-          <span className="font-semibold text-[#1C1C1A]">Intra-Month Pattern Scope: </span>
+          <span className="font-semibold text-[#1C1C1A]">Date Range Shown: </span>
           {data.dateRange
-            ? `Active data spans ${data.dateRange.min} to ${data.dateRange.max}. Use these views to inspect daily, weekday, and hourly peak windows within the loaded period rather than long-term multi-month seasonality forecasts.`
-            : 'Upload dated PIO records to view daily, weekday, and hourly sales peaks.'}
+            ? `Your uploaded bills cover ${data.dateRange.min} to ${data.dateRange.max}. Use these charts to see which dates, weekdays, and store hours bring in the most customers.`
+            : 'Upload dated sales reports to see your busiest days, weekdays, and hours.'}
         </div>
       </div>
 
       {/* Peak Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Peak Trading Date</div>
+          <div className="text-xs text-[#5E5C56]">Busiest Date</div>
           <div className="text-xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
             {data.peakDate ? formatShortDate(data.peakDate.date) : '—'}
           </div>
           <div className="text-xs font-mono text-[#5E5C56] mt-0.5">
             {data.peakDate
-              ? `${formatCurrency(data.peakDate.revenue, currencySymbol)} · ${formatNumber(data.peakDate.orders)} orders`
+              ? `${formatCurrency(data.peakDate.revenue, currencySymbol)} · ${formatNumber(data.peakDate.orders)} bills`
               : 'No date values'}
           </div>
         </div>
         <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Peak Day of Week</div>
+          <div className="text-xs text-[#5E5C56]">Busiest Day of Week</div>
           <div className="text-xl font-semibold text-[#1C1C1A] mt-1">
             {data.peakWeekday ? data.peakWeekday.weekday : '—'}
           </div>
           <div className="text-xs font-mono text-[#5E5C56] mt-0.5">
             {data.peakWeekday
-              ? `${formatCurrency(data.peakWeekday.revenue, currencySymbol)} total · ${formatNumber(data.peakWeekday.orders)} orders`
+              ? `${formatCurrency(data.peakWeekday.revenue, currencySymbol)} total · ${formatNumber(data.peakWeekday.orders)} bills`
               : 'No weekday values'}
           </div>
         </div>
         <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Peak Hour of Day</div>
+          <div className="text-xs text-[#5E5C56]">Busiest Hour of Day</div>
           <div className="text-xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
             {data.peakHour ? data.peakHour.label : '—'}
           </div>
           <div className="text-xs font-mono text-[#5E5C56] mt-0.5">
             {data.peakHour
-              ? `${formatCurrency(data.peakHour.revenue, currencySymbol)} · ${formatNumber(data.peakHour.orders)} orders`
+              ? `${formatCurrency(data.peakHour.revenue, currencySymbol)} · ${formatNumber(data.peakHour.orders)} bills`
               : 'No time values'}
           </div>
         </div>
@@ -394,7 +413,7 @@ export function TimingAnalysisModule({
               <Tooltip
                 formatter={(val: unknown) => [
                   formatCurrencyExact(Number(val), currencySymbol),
-                  'Gross Sales',
+                  'Sales Value',
                 ]}
                 contentStyle={{
                   backgroundColor: '#FFFFFF',
@@ -486,7 +505,7 @@ export function TimingAnalysisModule({
                 <Tooltip
                   formatter={(val: unknown) => [
                     formatCurrencyExact(Number(val), currencySymbol),
-                    'Gross Sales',
+                    'Sales Value',
                   ]}
                   contentStyle={{
                     backgroundColor: '#FFFFFF',
@@ -506,9 +525,9 @@ export function TimingAnalysisModule({
       <div className="bg-white border border-[#DDD9CE] rounded-xl p-5 overflow-x-auto">
         <div className="flex items-baseline justify-between mb-4">
           <h3 className="text-sm font-semibold text-[#1C1C1A]">
-            Weekday × Hour Demand Heatmap
+            Weekday &amp; Hour Rush Grid
           </h3>
-          <span className="text-xs text-[#5E5C56]">Darker cells indicate higher hourly sales</span>
+          <span className="text-xs text-[#5E5C56]">Darker green shows busier hours</span>
         </div>
 
         <table className="w-full border-separate border-spacing-1 text-xs">
@@ -535,7 +554,7 @@ export function TimingAnalysisModule({
                   return (
                     <td
                       key={hr}
-                      title={`${wd} ${hr}:00 — ${formatCurrencyExact(rev, currencySymbol)} (${cell?.orders || 0} orders)`}
+                      title={`${wd} ${hr}:00 — ${formatCurrencyExact(rev, currencySymbol)} (${cell?.orders || 0} bills)`}
                       className="h-8 rounded transition-colors"
                       style={{
                         backgroundColor:
@@ -559,24 +578,54 @@ export function TimingAnalysisModule({
    PRODUCT DATA CHECKS MODULE
    ========================================================================== */
 export function DataChecksModule({
+  overview,
   region,
   store,
   settings,
   currencySymbol,
 }: {
+  overview: WorkspaceOverview;
   region: string;
   store: string;
   settings: AnalysisSettings;
   currencySymbol: string;
 }) {
+  const [category, setCategory] = useState('ALL');
+  const [subCategory, setSubCategory] = useState('ALL');
   const [data, setData] = useState<DataChecksResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [selectedCode, setSelectedCode] = useState<string>('ALL');
+  const [selectedSection, setSelectedSection] = useState<string | null>(null);
+  const [sectionSamples, setSectionSamples] = useState<DataChecksResponse['samples']>([]);
+  const [loadingSection, setLoadingSection] = useState(false);
+  const [sectionSearch, setSectionSearch] = useState('');
+
+  const categoryOptions = useMemo(
+    () => [
+      { value: 'ALL', label: 'All Categories' },
+      ...overview.categories.map((c) => ({ value: c, label: c })),
+    ],
+    [overview.categories],
+  );
+
+  const availableSubCategories = useMemo(() => {
+    if (category === 'ALL') return overview.subCategories;
+    return overview.categorySubCategories?.[category] || overview.subCategories;
+  }, [category, overview.categorySubCategories, overview.subCategories]);
+
+  const subCategoryOptions = useMemo(
+    () => [
+      { value: 'ALL', label: 'All Sub-Categories' },
+      ...availableSubCategories.map((sc) => ({ value: sc, label: sc })),
+    ],
+    [availableSubCategories],
+  );
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     const qs = buildScopeQuery(region, store, {
+      category,
+      subCategory,
       discountThresholdPct: settings.discountOutlierThresholdPct,
       flagScientificBarcodes: settings.flagScientificBarcodes,
     });
@@ -590,44 +639,173 @@ export function DataChecksModule({
     return () => {
       cancelled = true;
     };
-  }, [region, store, settings.discountOutlierThresholdPct, settings.flagScientificBarcodes]);
+  }, [
+    region,
+    store,
+    category,
+    subCategory,
+    settings.discountOutlierThresholdPct,
+    settings.flagScientificBarcodes,
+  ]);
+
+  // Fetch full rows for the clicked issue section
+  useEffect(() => {
+    if (!selectedSection || selectedSection === 'INCONSISTENT_METADATA') {
+      setSectionSamples([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingSection(true);
+    const qs = buildScopeQuery(region, store, {
+      category,
+      subCategory,
+      issueCode: selectedSection,
+      discountThresholdPct: settings.discountOutlierThresholdPct,
+      flagScientificBarcodes: settings.flagScientificBarcodes,
+    });
+    apiJson<DataChecksResponse>(`/api/analytics/data-checks${qs}`)
+      .then((res) => {
+        if (!cancelled) setSectionSamples(res.samples);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSection(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    selectedSection,
+    region,
+    store,
+    category,
+    subCategory,
+    settings.discountOutlierThresholdPct,
+    settings.flagScientificBarcodes,
+  ]);
+
+  const filteredInconsistent = useMemo(() => {
+    if (!data) return [];
+    const q = sectionSearch.trim().toLowerCase();
+    if (!q) return data.inconsistentProducts;
+    return data.inconsistentProducts.filter(
+      (inc) =>
+        inc.productId.toLowerCase().includes(q) ||
+        (inc.productName && inc.productName.toLowerCase().includes(q)) ||
+        inc.issueType.toLowerCase().includes(q) ||
+        inc.values.some((v) => v.toLowerCase().includes(q)),
+    );
+  }, [data, sectionSearch]);
+
+  const filteredSamples = useMemo(() => {
+    const q = sectionSearch.trim().toLowerCase();
+    if (!q) return sectionSamples;
+    return sectionSamples.filter(
+      (s) =>
+        s.productName.toLowerCase().includes(q) ||
+        s.productId.toLowerCase().includes(q) ||
+        s.storeName.toLowerCase().includes(q) ||
+        s.fileName.toLowerCase().includes(q) ||
+        s.observedValue.toLowerCase().includes(q),
+    );
+  }, [sectionSamples, sectionSearch]);
 
   if (loading || !data) {
     return <div className="h-96 bg-white border border-[#DDD9CE] rounded-xl animate-pulse" />;
   }
 
   const exportUrl = `/api/analytics/data-checks/export${buildScopeQuery(region, store, {
+    category,
+    subCategory,
     discountThresholdPct: settings.discountOutlierThresholdPct,
     flagScientificBarcodes: settings.flagScientificBarcodes,
   })}`;
 
-  const visibleSamples =
-    selectedCode === 'ALL'
-      ? data.samples
-      : data.samples.filter((s) => s.issueCode === selectedCode);
+  const activeCategoryCard = data.categories.find((c) => c.issueCode === selectedSection);
+
+  const toggleSection = (code: string) => {
+    setSectionSearch('');
+    setSelectedSection((prev) => (prev === code ? null : code));
+  };
 
   return (
     <div className="space-y-6">
+      {/* Category / Sub-Category Filters */}
+      <div className="bg-white border border-[#DDD9CE] rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-[#5E5C56]">Category</span>
+            <SearchableSelect
+              ariaLabel="Filter data checks by category"
+              value={category}
+              onChange={(val) => {
+                setCategory(val);
+                setSubCategory('ALL');
+              }}
+              options={categoryOptions}
+              searchPlaceholder="Search category..."
+              variant="compact"
+              className="min-w-[170px] max-w-[240px]"
+            />
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-[#5E5C56]">Sub-Category</span>
+            <SearchableSelect
+              ariaLabel="Filter data checks by sub-category"
+              value={subCategory}
+              onChange={setSubCategory}
+              options={subCategoryOptions}
+              searchPlaceholder="Search sub-category..."
+              variant="compact"
+              className="min-w-[175px] max-w-[240px]"
+            />
+          </div>
+
+          {(category !== 'ALL' || subCategory !== 'ALL') && (
+            <button
+              type="button"
+              onClick={() => {
+                setCategory('ALL');
+                setSubCategory('ALL');
+              }}
+              className="text-xs font-medium text-[#0F766E] hover:underline cursor-pointer"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href={exportUrl}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#C6C1B5] bg-white text-[#1C1C1A] hover:border-[#1C1C1A]"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Download All Flagged (CSV)
+          </a>
+        </div>
+      </div>
+
       {/* Audit Scorecard */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Rows Audited</div>
+          <div className="text-xs text-[#5E5C56]">Rows Checked</div>
           <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
             {formatNumber(data.totalRowsAudited)}
           </div>
           <div className="text-xs text-[#0F766E] font-medium mt-0.5">
-            {formatPct(data.cleanRowRatePct, 2)} clean rate
+            {formatPct(data.cleanRowRatePct, 2)} clean rows
           </div>
         </div>
         <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Critical Flags</div>
+          <div className="text-xs text-[#5E5C56]">Serious Mistakes</div>
           <div className="text-2xl font-mono tabular-nums font-semibold text-[#B91C1C] mt-1">
             {formatNumber(data.criticalCount)}
           </div>
-          <div className="text-xs text-[#5E5C56] mt-0.5">missing IDs, invalid qty/price</div>
+          <div className="text-xs text-[#5E5C56] mt-0.5">missing IDs, wrong price or qty</div>
         </div>
         <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Warning Flags</div>
+          <div className="text-xs text-[#5E5C56]">Warnings</div>
           <div className="text-2xl font-mono tabular-nums font-semibold text-[#B45309] mt-1">
             {formatNumber(data.warningCount)}
           </div>
@@ -635,27 +813,19 @@ export function DataChecksModule({
             barcodes, units, discounts &gt;{data.discountThresholdPct}%
           </div>
         </div>
-        <div className="bg-white border border-[#DDD9CE] rounded-xl p-4 flex flex-col justify-between">
-          <div>
-            <div className="text-xs text-[#5E5C56]">Informational Flags</div>
-            <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
-              {formatNumber(data.infoCount)}
-            </div>
+        <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
+          <div className="text-xs text-[#5E5C56]">Notes &amp; Cancelled Rows</div>
+          <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
+            {formatNumber(data.infoCount)}
           </div>
-          <a
-            href={exportUrl}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1C1C1A] hover:underline mt-1"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export Flagged Rows (CSV)
-          </a>
+          <div className="text-xs text-[#5E5C56] mt-0.5">click any check box below for its list</div>
         </div>
       </div>
 
-      {/* Issue Category Grid */}
+      {/* Clickable Section Grid (Every check + Conflicting Product Info) */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
         {data.categories.map((cat) => {
-          const active = selectedCode === cat.issueCode;
+          const active = selectedSection === cat.issueCode;
           const color =
             cat.count === 0
               ? 'text-[#0F766E]'
@@ -668,12 +838,10 @@ export function DataChecksModule({
             <button
               key={cat.issueCode}
               type="button"
-              onClick={() =>
-                setSelectedCode((prev) => (prev === cat.issueCode ? 'ALL' : cat.issueCode))
-              }
+              onClick={() => toggleSection(cat.issueCode)}
               className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
                 active
-                  ? 'bg-[#EFECE5] border-[#1C1C1A]'
+                  ? 'bg-[#EFECE5] border-[#1C1C1A] ring-2 ring-[#1C1C1A]/10'
                   : 'bg-white border-[#DDD9CE] hover:border-[#1C1C1A]'
               }`}
             >
@@ -686,163 +854,284 @@ export function DataChecksModule({
               <p className="text-xs text-[#5E5C56] mt-1 leading-relaxed">{cat.description}</p>
               <div className="mt-2.5 flex items-center justify-between text-[11px] font-mono text-[#5E5C56]">
                 <span className="capitalize">
-                  {cat.count === 0 ? 'Pass' : cat.severity}
+                  {cat.count === 0 ? 'All Clear' : cat.severity === 'critical' ? 'Serious' : cat.severity === 'warning' ? 'Warning' : 'Note'}
                 </span>
-                {cat.affectedRevenue > 0 && (
-                  <span>Impact: {formatCurrency(cat.affectedRevenue, currencySymbol)}</span>
-                )}
+                <span className="inline-flex items-center gap-1 font-sans font-medium text-[#0F766E]">
+                  {cat.affectedRevenue > 0 && (
+                    <span className="text-[#5E5C56] font-mono mr-2">
+                      {formatCurrency(cat.affectedRevenue, currencySymbol)}
+                    </span>
+                  )}
+                  View list
+                  <ChevronRight className="w-3 h-3" />
+                </span>
               </div>
             </button>
           );
         })}
+
+        {/* Conflicting Product Info Card */}
+        <button
+          type="button"
+          onClick={() => toggleSection('INCONSISTENT_METADATA')}
+          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
+            selectedSection === 'INCONSISTENT_METADATA'
+              ? 'bg-[#EFECE5] border-[#1C1C1A] ring-2 ring-[#1C1C1A]/10'
+              : 'bg-white border-[#DDD9CE] hover:border-[#1C1C1A]'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="text-sm font-semibold text-[#1C1C1A]">
+              Conflicting Product Details
+            </div>
+            <div
+              className={`text-base font-mono tabular-nums font-semibold ${
+                data.inconsistentProducts.length === 0 ? 'text-[#0F766E]' : 'text-[#B45309]'
+              }`}
+            >
+              {formatNumber(data.inconsistentProducts.length)}
+            </div>
+          </div>
+          <p className="text-xs text-[#5E5C56] mt-1 leading-relaxed">
+            Same Product ID has different names, units, or barcodes across stores or files.
+          </p>
+          <div className="mt-2.5 flex items-center justify-between text-[11px] font-mono text-[#5E5C56]">
+            <span>{data.inconsistentProducts.length === 0 ? 'All Clear' : 'Warning'}</span>
+            <span className="inline-flex items-center gap-1 font-sans font-medium text-[#0F766E]">
+              View list
+              <ChevronRight className="w-3 h-3" />
+            </span>
+          </div>
+        </button>
       </div>
 
-      {/* Cross-Row Product Inconsistency Audit */}
-      {data.inconsistentProducts.length > 0 && (
-        <div className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
+      {/* Expandable Complete List for Selected Section */}
+      {selectedSection === 'INCONSISTENT_METADATA' ? (
+        <div className="bg-white border border-[#1C1C1A] rounded-xl overflow-hidden">
           <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-[#B45309]" />
-              <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                Inconsistent Product Definitions Across Rows / Regions ({data.inconsistentProducts.length})
-              </h3>
+              <div>
+                <h3 className="text-sm font-semibold text-[#1C1C1A]">
+                  Conflicting Product Details ({formatNumber(filteredInconsistent.length)})
+                </h3>
+                <p className="text-xs text-[#5E5C56]">
+                  Products that appear with more than one name, unit, or barcode across your data
+                </p>
+              </div>
             </div>
-            <ExportXlsxButton
-              list="data-checks-inconsistent"
-              region={region}
-              store={store}
-              label="Download List"
-              extraParams={{
-                discountThresholdPct: settings.discountOutlierThresholdPct,
-                flagScientificBarcodes: settings.flagScientificBarcodes,
-              }}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#5E5C56] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={sectionSearch}
+                  onChange={(e) => setSectionSearch(e.target.value)}
+                  placeholder="Filter list..."
+                  className="pl-8 pr-3 py-1.5 text-xs bg-white border border-[#C6C1B5] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
+                />
+              </div>
+              <ExportXlsxButton
+                list="data-checks-inconsistent"
+                region={region}
+                store={store}
+                label="Download List (.xlsx)"
+                extraParams={{
+                  category,
+                  subCategory,
+                  discountThresholdPct: settings.discountOutlierThresholdPct,
+                  flagScientificBarcodes: settings.flagScientificBarcodes,
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setSelectedSection(null)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#C6C1B5] bg-white text-[#5E5C56] hover:text-[#1C1C1A] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                Close
+              </button>
+            </div>
           </div>
-          <div className="overflow-x-auto">
+
+          <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
             <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-[#DDD9CE] bg-[#FAF9F5] text-xs font-medium text-[#5E5C56]">
-                  <th className="py-2.5 px-4">Product ID</th>
-                  <th className="py-2.5 px-4">Inconsistency Type</th>
-                  <th className="py-2.5 px-4">Conflicting Values Observed</th>
+              <thead className="sticky top-0 bg-[#FAF9F5] border-b border-[#DDD9CE] text-xs font-medium text-[#5E5C56]">
+                <tr>
+                  <th className="py-2.5 px-4">Product</th>
+                  <th className="py-2.5 px-4">Category / Sub-Category</th>
+                  <th className="py-2.5 px-4">What Differs</th>
+                  <th className="py-2.5 px-4">Values Found</th>
                   <th className="py-2.5 px-4 text-right">Rows</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE5]">
-                {data.inconsistentProducts.map((inc, idx) => (
-                  <tr key={`${inc.productId}-${inc.issueType}-${idx}`} className="hover:bg-[#FAF9F5]">
-                    <td className="py-2.5 px-4 font-mono text-xs font-medium">{inc.productId}</td>
-                    <td className="py-2.5 px-4 text-xs text-[#B45309] font-medium">
-                      {inc.issueType}
-                    </td>
-                    <td className="py-2.5 px-4 text-xs font-mono text-[#1C1C1A]">
-                      {inc.values.join('  |  ')}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
-                      {formatNumber(inc.occurrences)}
+                {filteredInconsistent.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-xs text-[#5E5C56]">
+                      No conflicting product details found for these filters.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  filteredInconsistent.map((inc, idx) => (
+                    <tr
+                      key={`${inc.productId}-${inc.issueType}-${idx}`}
+                      className="hover:bg-[#FAF9F5]"
+                    >
+                      <td className="py-2.5 px-4">
+                        <div className="font-medium text-[#1C1C1A]">
+                          {inc.productName || inc.productId}
+                        </div>
+                        <div className="font-mono text-xs text-[#5E5C56]">{inc.productId}</div>
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-[#5E5C56]">
+                        {inc.category || '—'} / {inc.subCategory || '—'}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-[#B45309] font-medium">
+                        {inc.issueType}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs font-mono text-[#1C1C1A]">
+                        {inc.values.join('  |  ')}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
+                        {formatNumber(inc.occurrences)}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
         </div>
-      )}
-
-      {/* Sample Flagged Rows Table */}
-      <div className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            {visibleSamples.length > 0 ? (
-              <ShieldAlert className="w-4 h-4 text-[#B91C1C]" />
-            ) : (
-              <CheckCircle2 className="w-4 h-4 text-[#0F766E]" />
-            )}
-            <h3 className="text-sm font-semibold text-[#1C1C1A]">
-              Representative Flagged Records ({visibleSamples.length})
-            </h3>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            {selectedCode !== 'ALL' && (
+      ) : selectedSection && activeCategoryCard ? (
+        <div className="bg-white border border-[#1C1C1A] rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              {activeCategoryCard.count > 0 ? (
+                <ShieldAlert className="w-4 h-4 text-[#B91C1C]" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-[#0F766E]" />
+              )}
+              <div>
+                <h3 className="text-sm font-semibold text-[#1C1C1A]">
+                  {activeCategoryCard.label} ({formatNumber(activeCategoryCard.count)} total rows
+                  {sectionSamples.length < activeCategoryCard.count
+                    ? ` · showing ${formatNumber(sectionSamples.length)}`
+                    : ''}
+                  )
+                </h3>
+                <p className="text-xs text-[#5E5C56]">{activeCategoryCard.description}</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#5E5C56] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={sectionSearch}
+                  onChange={(e) => setSectionSearch(e.target.value)}
+                  placeholder="Filter list..."
+                  className="pl-8 pr-3 py-1.5 text-xs bg-white border border-[#C6C1B5] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
+                />
+              </div>
+              <ExportXlsxButton
+                list="data-checks-flagged"
+                region={region}
+                store={store}
+                label="Download List (.xlsx)"
+                extraParams={{
+                  category,
+                  subCategory,
+                  discountThresholdPct: settings.discountOutlierThresholdPct,
+                  flagScientificBarcodes: settings.flagScientificBarcodes,
+                  issueCode: selectedSection,
+                }}
+              />
               <button
                 type="button"
-                onClick={() => setSelectedCode('ALL')}
-                className="text-xs font-medium text-[#1C1C1A] hover:underline cursor-pointer"
+                onClick={() => setSelectedSection(null)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#C6C1B5] bg-white text-[#5E5C56] hover:text-[#1C1C1A] cursor-pointer"
               >
-                Show all issue types
+                <X className="w-3.5 h-3.5" />
+                Close
               </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
+            {loadingSection ? (
+              <div className="p-8 text-center text-xs text-[#5E5C56]">Loading list…</div>
+            ) : (
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="sticky top-0 bg-[#FAF9F5] border-b border-[#DDD9CE] font-medium text-[#5E5C56]">
+                  <tr>
+                    <th className="py-2.5 px-3">File &amp; Row</th>
+                    <th className="py-2.5 px-3">Region / Store</th>
+                    <th className="py-2.5 px-3">Product</th>
+                    <th className="py-2.5 px-3">Category / Sub-Category</th>
+                    <th className="py-2.5 px-3">Problem</th>
+                    <th className="py-2.5 px-3">Value in File</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFECE5]">
+                  {filteredSamples.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-sm text-[#5E5C56]">
+                        No flagged rows for this check in the selected filters.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredSamples.map((s, idx) => (
+                      <tr
+                        key={`${s.fileName}-${s.rowNumber}-${s.issueCode}-${idx}`}
+                        className="hover:bg-[#FAF9F5]"
+                      >
+                        <td className="py-2.5 px-3 font-mono text-[#5E5C56]">
+                          <div className="text-[#1C1C1A] truncate max-w-[160px]">{s.fileName}</div>
+                          <div>Row #{s.rowNumber}</div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-medium text-[#1C1C1A]">{s.storeName}</div>
+                          <div className="text-[#5E5C56]">{s.region}</div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-medium text-[#1C1C1A]">{s.productName}</div>
+                          <div className="font-mono text-[#5E5C56]">
+                            {s.productId} · {s.orderId}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-[#5E5C56]">
+                          {s.category || '—'} / {s.subCategory || '—'}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div
+                            className={`font-medium ${
+                              s.severity === 'critical'
+                                ? 'text-[#B91C1C]'
+                                : s.severity === 'warning'
+                                  ? 'text-[#B45309]'
+                                  : 'text-[#1C1C1A]'
+                            }`}
+                          >
+                            {s.detail}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-[#1C1C1A]">
+                          {s.observedValue}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             )}
-            <ExportXlsxButton
-              list="data-checks-flagged"
-              region={region}
-              store={store}
-              label="Download List"
-              extraParams={{
-                discountThresholdPct: settings.discountOutlierThresholdPct,
-                flagScientificBarcodes: settings.flagScientificBarcodes,
-                issueCode: selectedCode,
-              }}
-            />
           </div>
         </div>
-
-        <div className="overflow-x-auto max-h-[460px]">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead className="sticky top-0 bg-[#FAF9F5] border-b border-[#DDD9CE] font-medium text-[#5E5C56]">
-              <tr>
-                <th className="py-2.5 px-3">File &amp; Row</th>
-                <th className="py-2.5 px-3">Region / Store</th>
-                <th className="py-2.5 px-3">Product</th>
-                <th className="py-2.5 px-3">Check Flag</th>
-                <th className="py-2.5 px-3">Observed Value</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#EFECE5]">
-              {visibleSamples.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="py-8 text-center text-sm text-[#5E5C56]">
-                    No flagged rows for this filter.
-                  </td>
-                </tr>
-              ) : (
-                visibleSamples.slice(0, 120).map((s, idx) => (
-                  <tr key={`${s.fileName}-${s.rowNumber}-${s.issueCode}-${idx}`} className="hover:bg-[#FAF9F5]">
-                    <td className="py-2.5 px-3 font-mono text-[#5E5C56]">
-                      <div className="text-[#1C1C1A] truncate max-w-[160px]">{s.fileName}</div>
-                      <div>Row #{s.rowNumber}</div>
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <div className="font-medium text-[#1C1C1A]">{s.storeName}</div>
-                      <div className="text-[#5E5C56]">{s.region}</div>
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <div className="font-medium text-[#1C1C1A]">{s.productName}</div>
-                      <div className="font-mono text-[#5E5C56]">
-                        {s.productId} · {s.orderId}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <div
-                        className={`font-medium ${
-                          s.severity === 'critical'
-                            ? 'text-[#B91C1C]'
-                            : s.severity === 'warning'
-                              ? 'text-[#B45309]'
-                              : 'text-[#1C1C1A]'
-                        }`}
-                      >
-                        {s.detail}
-                      </div>
-                      <div className="font-mono text-[11px] text-[#5E5C56]">{s.issueCode}</div>
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-[#1C1C1A]">{s.observedValue}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+      ) : (
+        <div className="p-4 rounded-xl bg-white border border-dashed border-[#C6C1B5] text-xs text-[#5E5C56] text-center">
+          Click any check card above to see its complete list and download it as an Excel file.
         </div>
-      </div>
+      )}
     </div>
   );
 }

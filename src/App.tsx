@@ -30,6 +30,7 @@ import { apiJson, buildScopeQuery, formatCurrency, formatNumber } from './lib/fo
 import { EmptyDataState } from './components/EmptyDataState.tsx';
 import { InfoModal, ResetModal, SettingsModal } from './components/LayoutModals.tsx';
 import { TechSpecsModal } from './components/TechSpecsModal.tsx';
+import { SearchableSelect } from './components/SearchableSelect.tsx';
 import { ImportModule, type UploadTransfer } from './components/ImportModule.tsx';
 import { ProductInfoModule } from './components/ProductInfoModule.tsx';
 import { ProductSalesModule } from './components/ProductSalesModule.tsx';
@@ -62,10 +63,10 @@ const SIDEBAR_MODULES: Array<{
   { id: 'product-concentration', label: 'Product Concentration', icon: Target },
   { id: 'product-comparison', label: 'Product Assessment Comparison', icon: Scale },
   { id: 'top-of-store', label: 'Top of Each Store', icon: Store },
-  { id: 'bundles-basket', label: 'Product Bundles & Basket Analysis', icon: ShoppingCart },
-  { id: 'timing-analysis', label: 'Timing Analysis (Patterns)', icon: CalendarClock },
+  { id: 'bundles-basket', label: 'Bundles & Basket', icon: ShoppingCart },
+  { id: 'timing-analysis', label: 'Timing Analysis', icon: CalendarClock },
   { id: 'data-checks', label: 'Product Data Checks', icon: ShieldCheck },
-  { id: 'prediction', label: 'Prediction (50d & 6m)', icon: TrendingUp },
+  { id: 'prediction', label: 'Prediction', icon: TrendingUp },
   { id: 'recommendation', label: 'Recommendation', icon: Compass },
   { id: 'cover-days', label: 'Cover Days Requirement', icon: CalendarRange },
   { id: 'stock-transfer', label: 'Opening & Closing Stock', icon: ArrowLeftRight },
@@ -79,11 +80,11 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   'product-concentration': 'Product Concentration',
   'product-comparison': 'Product Assessment Comparison',
   'top-of-store': 'Top of Each Store',
-  'bundles-basket': 'Product Bundles & Basket Analysis',
-  'timing-analysis': 'Timing Analysis (Patterns)',
+  'bundles-basket': 'Bundles & Basket Analysis',
+  'timing-analysis': 'Timing Analysis',
   'data-checks': 'Product Data Checks',
-  prediction: 'Prediction (50-Day & 6-Month Forecast)',
-  recommendation: 'Recommendation (Store & Product Plan)',
+  prediction: 'Sales Prediction',
+  recommendation: 'Stock Recommendation',
   'cover-days': 'Cover Days Requirement',
   'stock-transfer': 'Opening & Closing Stock & Internal Transfers',
 };
@@ -543,63 +544,83 @@ export default function App() {
           </div>
         </header>
 
-        {/* Sub-Toolbar: Active Module Context + Set Region / Store Filter (matching Wireframe) */}
-        <div className="px-5 sm:px-8 pt-5 pb-3 flex flex-wrap items-center justify-between gap-4">
-          <div>
+        {/* Sub-Toolbar: Active Module Context + Dataset Counters + Searchable Region / Store Filter */}
+        <div className="px-5 sm:px-8 pt-5 pb-3 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="text-lg font-semibold text-[#1C1C1A]">
               {MODULE_TITLES[activeModule]}
             </div>
-            {hasData && overview && (
-              <div className="text-xs text-[#5E5C56] font-mono tabular-nums mt-0.5">
-                {formatNumber(overview.totals.stores)} stores ·{' '}
-                {formatNumber(overview.totals.products)} products ·{' '}
-                {formatNumber(overview.totals.orders)} orders ·{' '}
-                {formatCurrency(overview.totals.revenue, settings.currencySymbol)} sales
+
+            {/* Searchable Global Region & Store Dropdowns */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="inline-flex items-center gap-1.5">
+                <MapPin className="w-4 h-4 text-[#1C1C1A] shrink-0" />
+                <SearchableSelect
+                  id="global-region-select"
+                  ariaLabel="Set Region"
+                  variant="pill"
+                  disabled={!hasData}
+                  value={region}
+                  onChange={(nextReg) => {
+                    setRegion(nextReg);
+                    setStore('ALL');
+                  }}
+                  options={[
+                    { value: 'ALL', label: 'All Regions' },
+                    ...(overview?.regions || []).map((r) => ({ value: r, label: r })),
+                  ]}
+                  searchPlaceholder="Search region…"
+                  className="border-[#1C1C1A] font-medium min-w-[165px]"
+                />
               </div>
-            )}
+
+              {hasData && visibleStores.length > 0 && (
+                <SearchableSelect
+                  ariaLabel="Filter by Store"
+                  variant="pill"
+                  value={store}
+                  onChange={(nextStore) => setStore(nextStore)}
+                  options={[
+                    { value: 'ALL', label: `All Stores (${visibleStores.length})` },
+                    ...visibleStores.map((st) => ({
+                      value: st.storeKey,
+                      label: `${st.storeName} (${st.storeCode})`,
+                      hint: st.region,
+                    })),
+                  ]}
+                  searchPlaceholder="Type store name or code…"
+                  className="min-w-[210px] max-w-[280px]"
+                />
+              )}
+            </div>
           </div>
 
-          {/* Wireframe "Set Region v" Dropdown + Store Drill-Down */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="inline-flex items-center gap-2 bg-white border border-[#1C1C1A] rounded-full px-3.5 py-1.5">
-              <MapPin className="w-4 h-4 text-[#1C1C1A] shrink-0" />
-              <label htmlFor="global-region-select" className="sr-only">
-                Set Region
-              </label>
-              <select
-                id="global-region-select"
-                value={region}
-                onChange={(e) => {
-                  setRegion(e.target.value);
-                  setStore('ALL');
-                }}
-                disabled={!hasData}
-                className="text-sm font-medium text-[#1C1C1A] bg-transparent focus:outline-none pr-1 cursor-pointer disabled:opacity-50"
-              >
-                <option value="ALL">Set Region (All)</option>
-                {(overview?.regions || []).map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
+          {/* Dataset Summary Strip visible at the top of every module */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="bg-white border border-[#DDD9CE] rounded-lg px-3.5 py-2 flex items-center justify-between">
+              <span className="text-[11px] font-medium text-[#5E5C56]">Days of Data</span>
+              <span className="text-sm font-mono font-semibold tabular-nums text-[#1C1C1A]">
+                {hasData && overview ? formatNumber(overview.observedDays) : '0'}
+              </span>
             </div>
-
-            {hasData && visibleStores.length > 0 && (
-              <select
-                aria-label="Filter by Store"
-                value={store}
-                onChange={(e) => setStore(e.target.value)}
-                className="text-sm bg-white border border-[#C6C1B5] hover:border-[#1C1C1A] rounded-full px-3.5 py-1.5 text-[#1C1C1A] focus:outline-none max-w-[230px] cursor-pointer"
-              >
-                <option value="ALL">All Stores ({visibleStores.length})</option>
-                {visibleStores.map((st) => (
-                  <option key={st.storeKey} value={st.storeKey}>
-                    {st.storeName} ({st.storeCode})
-                  </option>
-                ))}
-              </select>
-            )}
+            <div className="bg-white border border-[#DDD9CE] rounded-lg px-3.5 py-2 flex items-center justify-between">
+              <span className="text-[11px] font-medium text-[#5E5C56]">No. of Stores</span>
+              <span className="text-sm font-mono font-semibold tabular-nums text-[#1C1C1A]">
+                {hasData && overview ? formatNumber(overview.totals.stores) : '0'}
+              </span>
+            </div>
+            <div className="bg-white border border-[#DDD9CE] rounded-lg px-3.5 py-2 flex items-center justify-between">
+              <span className="text-[11px] font-medium text-[#5E5C56]">No. of Bills</span>
+              <span className="text-sm font-mono font-semibold tabular-nums text-[#1C1C1A]">
+                {hasData && overview ? formatNumber(overview.totals.orders) : '0'}
+              </span>
+            </div>
+            <div className="bg-white border border-[#DDD9CE] rounded-lg px-3.5 py-2 flex items-center justify-between">
+              <span className="text-[11px] font-medium text-[#5E5C56]">No. of Products</span>
+              <span className="text-sm font-mono font-semibold tabular-nums text-[#1C1C1A]">
+                {hasData && overview ? formatNumber(overview.totals.products) : '0'}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -671,8 +692,9 @@ export default function App() {
             />
           )}
 
-          {activeModule === 'product-comparison' && hasData && (
+          {activeModule === 'product-comparison' && hasData && overview && (
             <ProductComparisonModule
+              overview={overview}
               region={region}
               store={store}
               currencySymbol={settings.currencySymbol}
@@ -711,8 +733,9 @@ export default function App() {
             />
           )}
 
-          {activeModule === 'data-checks' && hasData && (
+          {activeModule === 'data-checks' && hasData && overview && (
             <DataChecksModule
+              overview={overview}
               region={region}
               store={store}
               settings={settings}

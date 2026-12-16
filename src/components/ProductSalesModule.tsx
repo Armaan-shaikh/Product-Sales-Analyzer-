@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -22,6 +22,7 @@ import {
   formatShortDate,
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
+import { SearchableSelect } from './SearchableSelect.tsx';
 
 interface ProductSalesModuleProps {
   overview: WorkspaceOverview;
@@ -43,6 +44,24 @@ export function ProductSalesModule({
   const [limit, setLimit] = useState<number>(100);
   const [data, setData] = useState<ProductSalesResponse | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const categoryOptions = useMemo(
+    () => [
+      { value: 'ALL', label: 'All Categories' },
+      ...overview.categories.map((c) => ({ value: c, label: c })),
+    ],
+    [overview.categories],
+  );
+
+  const limitOptions = useMemo(
+    () => [
+      { value: '50', label: 'Top 50' },
+      { value: '100', label: 'Top 100' },
+      { value: '250', label: 'Top 250' },
+      { value: '500', label: 'Top 500' },
+    ],
+    [],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -79,9 +98,9 @@ export function ProductSalesModule({
         <div className="flex items-center gap-1 p-1 bg-[#F6F5F0] border border-[#DDD9CE] rounded-lg">
           {(
             [
-              { id: 'revenue', label: 'Rank by Sales Value' },
-              { id: 'quantity', label: 'Rank by Quantity' },
-              { id: 'orders', label: 'Rank by Order Count' },
+              { id: 'revenue', label: 'Value' },
+              { id: 'quantity', label: 'Quantity' },
+              { id: 'orders', label: 'No of Bills' },
             ] as const
           ).map((tab) => (
             <button
@@ -99,34 +118,29 @@ export function ProductSalesModule({
           ))}
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <label htmlFor="sales-cat" className="text-xs text-[#5E5C56]">
             Category
           </label>
-          <select
+          <SearchableSelect
             id="sales-cat"
+            ariaLabel="Category"
             value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="px-3 py-1.5 text-sm bg-[#FAF9F5] border border-[#DDD9CE] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
-          >
-            <option value="ALL">All Categories</option>
-            {overview.categories.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="List size"
-            value={limit}
-            onChange={(e) => setLimit(Number(e.target.value))}
-            className="px-2.5 py-1.5 text-sm font-mono bg-[#FAF9F5] border border-[#DDD9CE] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
-          >
-            <option value={50}>Top 50</option>
-            <option value={100}>Top 100</option>
-            <option value={250}>Top 250</option>
-            <option value={500}>Top 500</option>
-          </select>
+            onChange={setCategory}
+            options={categoryOptions}
+            searchPlaceholder="Search category..."
+            variant="compact"
+            className="min-w-[165px] max-w-[240px]"
+          />
+          <SearchableSelect
+            ariaLabel="List size"
+            value={String(limit)}
+            onChange={(val) => setLimit(Number(val))}
+            options={limitOptions}
+            searchPlaceholder="Select count..."
+            variant="compact"
+            className="w-[110px] font-mono"
+          />
         </div>
       </div>
 
@@ -135,10 +149,10 @@ export function ProductSalesModule({
         <div className="lg:col-span-7 bg-white border border-[#DDD9CE] rounded-xl p-5">
           <div className="flex items-baseline justify-between mb-4">
             <h3 className="text-sm font-semibold text-[#1C1C1A]">
-              Daily Sales Trajectory
+              Daily Sales Trend
             </h3>
             <span className="text-xs font-mono text-[#5E5C56]">
-              {data.dailyTrend.length} trading days
+              {data.dailyTrend.length} days
             </span>
           </div>
           <div className="h-64">
@@ -162,7 +176,7 @@ export function ProductSalesModule({
                     String(name) === 'revenue'
                       ? formatCurrencyExact(Number(value), currencySymbol)
                       : formatNumber(Number(value)),
-                    String(name) === 'revenue' ? 'Gross Sales' : 'Orders',
+                    String(name) === 'revenue' ? 'Sales Value' : 'No of Bills',
                   ]}
                   contentStyle={{
                     backgroundColor: '#FFFFFF',
@@ -187,7 +201,7 @@ export function ProductSalesModule({
         <div className="lg:col-span-5 bg-white border border-[#DDD9CE] rounded-xl p-5">
           <div className="flex items-baseline justify-between mb-4">
             <h3 className="text-sm font-semibold text-[#1C1C1A]">
-              Regional Sales Comparison
+              Sales by Region
             </h3>
             <span className="text-xs font-mono text-[#5E5C56]">
               {data.regionComparison.length} region{data.regionComparison.length === 1 ? '' : 's'}
@@ -217,7 +231,7 @@ export function ProductSalesModule({
                 <Tooltip
                   formatter={(value: unknown) => [
                     formatCurrencyExact(Number(value), currencySymbol),
-                    'Gross Sales',
+                    'Sales Value',
                   ]}
                   contentStyle={{
                     backgroundColor: '#FFFFFF',
@@ -238,10 +252,10 @@ export function ProductSalesModule({
         <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-[#1C1C1A]">
-              Ranked Product Performance
+              Top Selling Products
             </h3>
             <p className="text-xs text-[#5E5C56]">
-              Showing top {data.items.length} of {formatNumber(data.totalMatched)} products · click any row to inspect store-level detail
+              Showing top {data.items.length} of {formatNumber(data.totalMatched)} products · click any row to see store details
             </p>
           </div>
           <ExportXlsxButton
@@ -259,10 +273,10 @@ export function ProductSalesModule({
                 <th className="py-2.5 px-4 w-12">Rank</th>
                 <th className="py-2.5 px-4">Product</th>
                 <th className="py-2.5 px-4">Category / Sub-Category</th>
-                <th className="py-2.5 px-4 text-right">Gross Sales</th>
-                <th className="py-2.5 px-4 text-right">Quantity Sold</th>
-                <th className="py-2.5 px-4 text-right">Orders</th>
-                <th className="py-2.5 px-4 text-right">Active Stores</th>
+                <th className="py-2.5 px-4 text-right">Value</th>
+                <th className="py-2.5 px-4 text-right">Quantity</th>
+                <th className="py-2.5 px-4 text-right">No of Bills</th>
+                <th className="py-2.5 px-4 text-right">Stores</th>
                 <th className="py-2.5 px-4 text-right">Share</th>
               </tr>
             </thead>

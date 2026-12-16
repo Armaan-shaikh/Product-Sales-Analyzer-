@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Area,
-  Bar,
   CartesianGrid,
-  Cell,
   ComposedChart,
   Line,
   ResponsiveContainer,
@@ -16,6 +14,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   CalendarDays,
+  CalendarRange,
   Search,
   Store,
 } from 'lucide-react';
@@ -34,6 +33,9 @@ import {
   formatShortDate,
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
+import { SearchableSelect } from './SearchableSelect.tsx';
+
+const FORECAST_DAY_PRESETS = [7, 15, 30, 45, 60, 90];
 
 interface PredictionModuleProps {
   overview: WorkspaceOverview;
@@ -63,14 +65,14 @@ export function PredictionModule({
     return storesInRegion[0]?.storeKey || 'ALL';
   });
   const [selectedProductId, setSelectedProductId] = useState<string>(initialProductId || '');
-  const [horizon, setHorizon] = useState<'50d' | '6m'>('50d');
+  const [forecastDays, setForecastDays] = useState<number>(30);
+  const [daysInput, setDaysInput] = useState<string>('30');
   const [metric, setMetric] = useState<'revenue' | 'quantity'>('revenue');
   const [search, setSearch] = useState('');
   const [trendFilter, setTrendFilter] = useState<'ALL' | ForecastTrendLabel>('ALL');
   const [data, setData] = useState<PredictionResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Sync local store when global region or store filter changes
   useEffect(() => {
     if (store !== 'ALL') {
       setLocalStore(store);
@@ -88,11 +90,35 @@ export function PredictionModule({
     }
   }, [initialProductId]);
 
+  const applyForecastDays = (days: number) => {
+    const clamped = Math.max(1, Math.min(365, Math.round(days)));
+    setForecastDays(clamped);
+    setDaysInput(String(clamped));
+  };
+
+  const handleDaysInputChange = (raw: string) => {
+    setDaysInput(raw);
+    const num = Number(raw);
+    if (Number.isFinite(num) && num >= 1 && num <= 365) {
+      setForecastDays(Math.round(num));
+    }
+  };
+
+  const handleDaysInputBlur = () => {
+    const num = Number(daysInput);
+    if (!Number.isFinite(num) || num < 1) {
+      applyForecastDays(30);
+    } else {
+      applyForecastDays(num);
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     const qs = buildScopeQuery(region, localStore, {
       productId: selectedProductId || undefined,
+      forecastDays,
       limit: 250,
     });
     apiJson<PredictionResponse>(`/api/analytics/prediction${qs}`)
@@ -110,7 +136,39 @@ export function PredictionModule({
     return () => {
       cancelled = true;
     };
-  }, [region, localStore, selectedProductId]);
+  }, [region, localStore, selectedProductId, forecastDays]);
+
+  const storeOptions = useMemo(
+    () => [
+      { value: 'ALL', label: `All Stores (${storesInRegion.length})` },
+      ...storesInRegion.map((s) => ({
+        value: s.storeKey,
+        label: s.storeName,
+        hint: s.region,
+      })),
+    ],
+    [storesInRegion],
+  );
+
+  const productOptions = useMemo(
+    () =>
+      (data?.products || []).map((p) => ({
+        value: p.productId,
+        label: p.productName,
+        hint: p.category,
+      })),
+    [data?.products],
+  );
+
+  const trendOptions = useMemo(
+    () => [
+      { value: 'ALL', label: 'All Directions' },
+      { value: 'Growing', label: 'Going Up Only' },
+      { value: 'Stable', label: 'Steady Only' },
+      { value: 'Softening', label: 'Slowing Down Only' },
+    ],
+    [],
+  );
 
   const filteredProducts = useMemo(() => {
     if (!data) return [];
@@ -127,9 +185,13 @@ export function PredictionModule({
     });
   }, [data, search, trendFilter]);
 
-  const chart50Data = useMemo(() => {
+  const chartSeriesData = useMemo(() => {
     if (!data) return [];
-    return data.series50Days.map((pt) => {
+    const source =
+      data.seriesForecastDays && data.seriesForecastDays.length > 0
+        ? data.seriesForecastDays
+        : data.series50Days;
+    return source.map((pt) => {
       const hist = metric === 'revenue' ? pt.historicalRevenue : pt.historicalQuantity;
       const fcst = metric === 'revenue' ? pt.forecastRevenue : pt.forecastQuantity;
       const low = metric === 'revenue' ? pt.lowRevenue : pt.lowQuantity;
@@ -148,26 +210,20 @@ export function PredictionModule({
     });
   }, [data, metric]);
 
-  const chart6mData = useMemo(() => {
-    if (!data) return [];
-    return data.series6Months.map((m) => ({
-      monthKey: m.monthKey,
-      label: m.label,
-      phase: m.phase,
-      expected: metric === 'revenue' ? m.revenue : m.quantity,
-      low: metric === 'revenue' ? m.revenueLow : m.quantityLow,
-      high: metric === 'revenue' ? m.revenueHigh : m.quantityHigh,
-      orders: m.orders,
-    }));
-  }, [data, metric]);
-
   const selected = data?.selectedProduct || null;
   const explanation = data?.explanation || null;
+  const activeDays = data?.forecastDays || forecastDays;
 
   const formatMetric = (val: number) =>
     metric === 'revenue'
       ? formatCurrency(val, currencySymbol)
       : formatQuantity(val, selected?.unit);
+
+  const friendlyTrend = (trend: ForecastTrendLabel) => {
+    if (trend === 'Growing') return 'Going Up';
+    if (trend === 'Softening') return 'Slowing Down';
+    return 'Steady';
+  };
 
   const trendTextClass = (trend: ForecastTrendLabel) => {
     if (trend === 'Growing') return 'text-[#0F766E]';
@@ -188,86 +244,62 @@ export function PredictionModule({
     return (
       <div className="bg-white border border-[#DDD9CE] rounded-xl p-8 text-center">
         <p className="text-sm font-medium text-[#1C1C1A]">
-          No product sales records found for the selected store scope.
+          No sales records found for this store.
         </p>
         <p className="text-xs text-[#5E5C56] mt-1">
-          Try selecting another store or switching the region filter above.
+          Try picking another store or changing the Region filter above.
         </p>
       </div>
     );
   }
 
+  const expectedRevenue = selected ? selected.forecastRevenue : 0;
+  const expectedLow = selected ? selected.forecastRevenueLow : 0;
+  const expectedHigh = selected ? selected.forecastRevenueHigh : 0;
+  const expectedQty = selected ? selected.forecastQuantity : 0;
+  const expectedOrders = selected ? selected.forecastOrders : 0;
+
   return (
     <div className="space-y-6">
       {/* Scope & Control Bar */}
-      <div className="bg-white border border-[#DDD9CE] rounded-xl p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <Store className="w-4 h-4 text-[#5E5C56] shrink-0" />
-            <label className="text-xs font-medium text-[#5E5C56]" htmlFor="prediction-store-select">
-              Store:
-            </label>
-            <select
-              id="prediction-store-select"
-              value={localStore}
-              onChange={(e) => setLocalStore(e.target.value)}
-              className="text-sm font-medium text-[#1C1C1A] bg-[#FAF9F5] border border-[#C6C1B5] rounded-lg px-3 py-1.5 max-w-[260px] focus:outline-none focus:border-[#1C1C1A]"
-            >
-              <option value="ALL">All Stores in Scope ({storesInRegion.length})</option>
-              {storesInRegion.map((s) => (
-                <option key={s.storeKey} value={s.storeKey}>
-                  {s.storeName} ({s.region})
-                </option>
-              ))}
-            </select>
+      <div className="bg-white border border-[#DDD9CE] rounded-xl p-4 space-y-3.5">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <Store className="w-4 h-4 text-[#5E5C56] shrink-0" />
+              <label className="text-xs font-medium text-[#5E5C56]" htmlFor="prediction-store-select">
+                Store
+              </label>
+              <SearchableSelect
+                id="prediction-store-select"
+                ariaLabel="Select store"
+                value={localStore}
+                onChange={setLocalStore}
+                options={storeOptions}
+                searchPlaceholder="Search store..."
+                variant="compact"
+                className="min-w-[200px] max-w-[260px]"
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label className="text-xs font-medium text-[#5E5C56]" htmlFor="prediction-product-select">
+                Product
+              </label>
+              <SearchableSelect
+                id="prediction-product-select"
+                ariaLabel="Select product"
+                value={selected?.productId || ''}
+                onChange={setSelectedProductId}
+                options={productOptions}
+                searchPlaceholder="Search product..."
+                variant="compact"
+                className="min-w-[215px] max-w-[300px]"
+              />
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <label className="text-xs font-medium text-[#5E5C56]" htmlFor="prediction-product-select">
-              Product:
-            </label>
-            <select
-              id="prediction-product-select"
-              value={selected?.productId || ''}
-              onChange={(e) => setSelectedProductId(e.target.value)}
-              className="text-sm font-medium text-[#1C1C1A] bg-[#FAF9F5] border border-[#C6C1B5] rounded-lg px-3 py-1.5 max-w-[290px] focus:outline-none focus:border-[#1C1C1A]"
-            >
-              {data.products.map((p) => (
-                <option key={p.productId} value={p.productId}>
-                  {p.productName} ({p.category})
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-[#C6C1B5] bg-[#FAF9F5] p-0.5">
-            <button
-              type="button"
-              onClick={() => setHorizon('50d')}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                horizon === '50d'
-                  ? 'bg-[#1C1C1A] text-[#F6F5F0]'
-                  : 'text-[#5E5C56] hover:text-[#1C1C1A]'
-              }`}
-            >
-              Next 50 Days
-            </button>
-            <button
-              type="button"
-              onClick={() => setHorizon('6m')}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                horizon === '6m'
-                  ? 'bg-[#1C1C1A] text-[#F6F5F0]'
-                  : 'text-[#5E5C56] hover:text-[#1C1C1A]'
-              }`}
-            >
-              Next 6 Months
-            </button>
-          </div>
-
-          <div className="inline-flex rounded-lg border border-[#C6C1B5] bg-[#FAF9F5] p-0.5">
+          <div className="inline-flex rounded-lg border border-[#C6C1B5] bg-[#FAF9F5] p-0.5 self-start lg:self-auto">
             <button
               type="button"
               onClick={() => setMetric('revenue')}
@@ -277,7 +309,7 @@ export function PredictionModule({
                   : 'text-[#5E5C56] hover:text-[#1C1C1A]'
               }`}
             >
-              Sales ({currencySymbol})
+              Value ({currencySymbol})
             </button>
             <button
               type="button"
@@ -292,43 +324,89 @@ export function PredictionModule({
             </button>
           </div>
         </div>
+
+        {/* Forecast Days Bar (7d..90d + custom typed days) */}
+        <div className="pt-3 border-t border-[#EFECE5] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-[#5E5C56]">
+              <CalendarRange className="w-4 h-4 text-[#0F766E] shrink-0" />
+              <span>Predict For Next:</span>
+            </div>
+
+            <div className="inline-flex flex-wrap rounded-lg border border-[#C6C1B5] bg-[#FAF9F5] p-0.5">
+              {FORECAST_DAY_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => applyForecastDays(preset)}
+                  className={`px-2.5 py-1 text-xs font-mono font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    forecastDays === preset
+                      ? 'bg-[#1C1C1A] text-[#F6F5F0]'
+                      : 'text-[#5E5C56] hover:text-[#1C1C1A]'
+                  }`}
+                >
+                  {preset}d
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <label htmlFor="custom-forecast-days" className="sr-only">
+                Type number of days
+              </label>
+              <input
+                id="custom-forecast-days"
+                type="number"
+                min={1}
+                max={365}
+                value={daysInput}
+                onChange={(e) => handleDaysInputChange(e.target.value)}
+                onBlur={handleDaysInputBlur}
+                className="w-20 px-2.5 py-1 text-sm font-mono tabular-nums font-semibold text-[#1C1C1A] bg-white border border-[#1C1C1A] rounded-lg text-center focus:outline-none"
+              />
+              <span className="text-xs text-[#5E5C56]">days (1–365)</span>
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Selected Product Forecast KPI Strip */}
       {selected && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-            <div className="text-xs text-[#5E5C56]">Next 50 Days Expected</div>
+            <div className="text-xs text-[#5E5C56]">
+              Expected Sales (Next {activeDays} Days)
+            </div>
             <div className="text-2xl font-mono tabular-nums font-semibold text-[#0F766E] mt-1">
-              {formatCurrency(selected.forecast50dRevenue, currencySymbol)}
+              {formatCurrency(expectedRevenue, currencySymbol)}
             </div>
             <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
-              Range: {formatCurrency(selected.forecast50dRevenueLow, currencySymbol)} –{' '}
-              {formatCurrency(selected.forecast50dRevenueHigh, currencySymbol)}
+              Range: {formatCurrency(expectedLow, currencySymbol)} –{' '}
+              {formatCurrency(expectedHigh, currencySymbol)}
             </div>
             <div className="text-xs text-[#5E5C56] mt-0.5">
-              ~{formatQuantity(selected.forecast50dQuantity, selected.unit)} ·{' '}
-              {formatNumber(selected.forecast50dOrders)} orders
+              About {formatQuantity(expectedQty, selected.unit)} ·{' '}
+              {formatNumber(expectedOrders)} bills
             </div>
           </div>
 
           <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-            <div className="text-xs text-[#5E5C56]">Next 6 Months Expected</div>
+            <div className="text-xs text-[#5E5C56]">
+              Expected Quantity (Next {activeDays} Days)
+            </div>
             <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
-              {formatCurrency(selected.forecast6mRevenue, currencySymbol)}
+              {formatQuantity(expectedQty, selected.unit)}
             </div>
             <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
-              Range: {formatCurrency(selected.forecast6mRevenueLow, currencySymbol)} –{' '}
-              {formatCurrency(selected.forecast6mRevenueHigh, currencySymbol)}
+              Daily avg: {formatQuantity(selected.dailyBaselineQuantity, selected.unit)} / day
             </div>
             <div className="text-xs text-[#5E5C56] mt-0.5">
-              ~{formatQuantity(selected.forecast6mQuantity, selected.unit)} ·{' '}
-              {formatNumber(selected.forecast6mOrders)} orders
+              About {formatCurrency(selected.dailyBaselineRevenue, currencySymbol)} / day
             </div>
           </div>
 
           <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-            <div className="text-xs text-[#5E5C56]">Trend &amp; Pace</div>
+            <div className="text-xs text-[#5E5C56]">Sales Direction</div>
             <div
               className={`text-2xl font-semibold mt-1 flex items-center gap-1.5 ${trendTextClass(selected.trend)}`}
             >
@@ -339,19 +417,19 @@ export function PredictionModule({
               ) : (
                 <ArrowRight className="w-5 h-5" />
               )}
-              <span>{selected.trend}</span>
+              <span>{friendlyTrend(selected.trend)}</span>
             </div>
             <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
-              Momentum: {selected.momentumPct >= 0 ? '+' : ''}
+              Recent change: {selected.momentumPct >= 0 ? '+' : ''}
               {selected.momentumPct.toFixed(1)}%
             </div>
-            <div className="text-xs text-[#5E5C56] mt-0.5 font-mono tabular-nums">
-              Daily avg: {formatCurrency(selected.dailyBaselineRevenue, currencySymbol)}/day
+            <div className="text-xs text-[#5E5C56] mt-0.5">
+              6-month estimate: {formatCurrency(selected.forecast6mRevenue, currencySymbol)}
             </div>
           </div>
 
           <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-            <div className="text-xs text-[#5E5C56]">Forecast Reliability</div>
+            <div className="text-xs text-[#5E5C56]">How Reliable Is This?</div>
             <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
               {selected.confidencePct}%{' '}
               <span className="text-sm font-sans font-medium text-[#5E5C56]">
@@ -359,243 +437,153 @@ export function PredictionModule({
               </span>
             </div>
             <div className="text-xs text-[#5E5C56] mt-1">
-              Active on {selected.activeSellingDays} of {selected.observedDays} observed days
+              Sold on {selected.activeSellingDays} of {selected.observedDays} days
             </div>
             <div className="text-xs text-[#5E5C56] mt-0.5">
-              {formatNumber(selected.observedOrders)} historical orders analyzed
+              Based on {formatNumber(selected.observedOrders)} past bills
             </div>
           </div>
         </div>
       )}
 
-      {/* Main Easy-to-Understand Forecast Graph */}
+      {/* Main Forecast Graph */}
       {selected && (
         <div className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                {selected.productName} —{' '}
-                {horizon === '50d'
-                  ? 'Daily History & Next 50 Days Forecast'
-                  : 'Observed Monthly Baseline vs Next 6 Months Forecast'}
+                {selected.productName} — Past Sales &amp; Next {activeDays} Days Estimate
               </h3>
               <p className="text-xs text-[#5E5C56] mt-0.5">
-                {selected.storeName} ({selected.region}) · {selected.category} ·{' '}
-                {selected.brand || 'Unbranded'} · Unit: {selected.unit}
+                {selected.storeName} ({selected.region}) · {selected.category} · Unit:{' '}
+                {selected.unit}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-4 text-xs text-[#5E5C56]">
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-3 h-0.5 bg-[#1C1C1A] inline-block" />
-                Observed History
+                Past Daily Sales
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-3 h-0.5 bg-[#0F766E] inline-block" />
-                Predicted {horizon === '50d' ? '50-Day' : '6-Month'} Outlook
+                Next {activeDays} Days Estimate
               </span>
-              {horizon === '50d' && (
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-3 h-2.5 bg-[#0F766E]/15 border border-[#0F766E]/30 inline-block rounded-xs" />
-                  Safe Low–High Range
-                </span>
-              )}
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-2.5 bg-[#0F766E]/15 border border-[#0F766E]/30 inline-block rounded-xs" />
+                Expected Low–High Range
+              </span>
             </div>
           </div>
 
           <div className="p-5">
             <div className="h-[340px] w-full">
-              {horizon === '50d' ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={chart50Data} margin={{ top: 10, right: 16, left: 4, bottom: 4 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#EFECE5" vertical={false} />
-                    <XAxis
-                      dataKey="label"
-                      tick={{ fontSize: 11, fill: '#5E5C56' }}
-                      tickLine={false}
-                      axisLine={{ stroke: '#DDD9CE' }}
-                      interval="preserveStartEnd"
-                      minTickGap={28}
-                    />
-                    <YAxis
-                      tick={{ fontSize: 11, fill: '#5E5C56', fontFamily: 'JetBrains Mono' }}
-                      tickLine={false}
-                      axisLine={false}
-                      width={72}
-                      tickFormatter={(v: number) =>
-                        metric === 'revenue'
-                          ? formatCurrency(v, currencySymbol)
-                          : formatNumber(v, v < 10 ? 1 : 0)
-                      }
-                    />
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (!active || !payload || payload.length === 0) return null;
-                        const row = payload[0].payload as (typeof chart50Data)[number];
-                        return (
-                          <div className="bg-white border border-[#C6C1B5] rounded-lg px-3.5 py-2.5 shadow-sm text-xs space-y-1">
-                            <div className="font-semibold text-[#1C1C1A] flex items-center gap-1.5">
-                              <CalendarDays className="w-3.5 h-3.5 text-[#5E5C56]" />
-                              <span>{formatShortDate(row.date)}</span>
-                              <span className="text-[#5E5C56] font-normal">
-                                ({row.phase === 'historical' ? 'Observed' : 'Forecast'})
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart
+                  data={chartSeriesData}
+                  margin={{ top: 10, right: 16, left: 4, bottom: 4 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#EFECE5" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fontSize: 11, fill: '#5E5C56' }}
+                    tickLine={false}
+                    axisLine={{ stroke: '#DDD9CE' }}
+                    interval="preserveStartEnd"
+                    minTickGap={28}
+                  />
+                  <YAxis
+                    tick={{ fontSize: 11, fill: '#5E5C56', fontFamily: 'JetBrains Mono' }}
+                    tickLine={false}
+                    axisLine={false}
+                    width={72}
+                    tickFormatter={(v: number) =>
+                      metric === 'revenue'
+                        ? formatCurrency(v, currencySymbol)
+                        : formatNumber(v, v < 10 ? 1 : 0)
+                    }
+                  />
+                  <Tooltip
+                    content={({ active, payload }) => {
+                      if (!active || !payload || payload.length === 0) return null;
+                      const row = payload[0].payload as (typeof chartSeriesData)[number];
+                      return (
+                        <div className="bg-white border border-[#C6C1B5] rounded-lg px-3.5 py-2.5 shadow-sm text-xs space-y-1">
+                          <div className="font-semibold text-[#1C1C1A] flex items-center gap-1.5">
+                            <CalendarDays className="w-3.5 h-3.5 text-[#5E5C56]" />
+                            <span>{formatShortDate(row.date)}</span>
+                            <span className="text-[#5E5C56] font-normal">
+                              ({row.phase === 'historical' ? 'Actual Sales' : 'Estimated'})
+                            </span>
+                          </div>
+                          {row.historical != null && (
+                            <div className="flex items-center justify-between gap-4">
+                              <span className="text-[#5E5C56]">Actual Sales:</span>
+                              <span className="font-mono tabular-nums font-semibold text-[#1C1C1A]">
+                                {formatMetric(row.historical)}
                               </span>
                             </div>
-                            {row.historical != null && (
+                          )}
+                          {row.forecast != null && (
+                            <>
                               <div className="flex items-center justify-between gap-4">
-                                <span className="text-[#5E5C56]">Observed:</span>
-                                <span className="font-mono tabular-nums font-semibold text-[#1C1C1A]">
-                                  {formatMetric(row.historical)}
+                                <span className="text-[#0F766E]">Expected:</span>
+                                <span className="font-mono tabular-nums font-semibold text-[#0F766E]">
+                                  {formatMetric(row.forecast)}
                                 </span>
                               </div>
-                            )}
-                            {row.forecast != null && (
-                              <>
-                                <div className="flex items-center justify-between gap-4">
-                                  <span className="text-[#0F766E]">Expected:</span>
-                                  <span className="font-mono tabular-nums font-semibold text-[#0F766E]">
-                                    {formatMetric(row.forecast)}
+                              {row.low != null && row.high != null && (
+                                <div className="flex items-center justify-between gap-4 text-[#5E5C56]">
+                                  <span>Low–High Range:</span>
+                                  <span className="font-mono tabular-nums">
+                                    {formatMetric(row.low)} – {formatMetric(row.high)}
                                   </span>
                                 </div>
-                                {row.low != null && row.high != null && (
-                                  <div className="flex items-center justify-between gap-4 text-[#5E5C56]">
-                                    <span>Likely Range:</span>
-                                    <span className="font-mono tabular-nums">
-                                      {formatMetric(row.low)} – {formatMetric(row.high)}
-                                    </span>
-                                  </div>
-                                )}
-                              </>
-                            )}
-                          </div>
-                        );
-                      }}
-                    />
-                    {/* Invisible baseline + stacked range band for Low-to-High confidence interval */}
-                    <Area
-                      type="monotone"
-                      dataKey="bandBase"
-                      stackId="band"
-                      stroke="none"
-                      fill="transparent"
-                      isAnimationActive={false}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="bandRange"
-                      stackId="band"
-                      stroke="none"
-                      fill="#0F766E"
-                      fillOpacity={0.14}
-                      isAnimationActive={false}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="historical"
-                      stroke="#1C1C1A"
-                      strokeWidth={2}
-                      dot={false}
-                      connectNulls={false}
-                      name="Observed"
-                      isAnimationActive={false}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="forecast"
-                      stroke="#0F766E"
-                      strokeWidth={2.25}
-                      dot={false}
-                      connectNulls={false}
-                      name="Forecast"
-                      isAnimationActive={false}
-                    />
-                  </ComposedChart>
-                </ResponsiveContainer>
-              ) : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={chart6mData} margin={{ top: 10, right: 16, left: 4, bottom: 4 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#EFECE5" vertical={false} />
-                    <XAxis
-                      dataKey="label"
-                      tick={{ fontSize: 11, fill: '#5E5C56' }}
-                      tickLine={false}
-                      axisLine={{ stroke: '#DDD9CE' }}
-                    />
-                    <YAxis
-                      tick={{ fontSize: 11, fill: '#5E5C56', fontFamily: 'JetBrains Mono' }}
-                      tickLine={false}
-                      axisLine={false}
-                      width={76}
-                      tickFormatter={(v: number) =>
-                        metric === 'revenue'
-                          ? formatCurrency(v, currencySymbol)
-                          : formatNumber(v, v < 10 ? 1 : 0)
-                      }
-                    />
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (!active || !payload || payload.length === 0) return null;
-                        const row = payload[0].payload as (typeof chart6mData)[number];
-                        return (
-                          <div className="bg-white border border-[#C6C1B5] rounded-lg px-3.5 py-2.5 shadow-sm text-xs space-y-1">
-                            <div className="font-semibold text-[#1C1C1A]">
-                              {row.label}{' '}
-                              <span className="text-[#5E5C56] font-normal">
-                                ({row.phase === 'observed' ? 'Historical Pace' : 'Projected'})
-                              </span>
-                            </div>
-                            <div className="flex items-center justify-between gap-4">
-                              <span className="text-[#5E5C56]">
-                                {row.phase === 'observed' ? 'Monthly Baseline:' : 'Expected:'}
-                              </span>
-                              <span className="font-mono tabular-nums font-semibold text-[#0F766E]">
-                                {formatMetric(row.expected)}
-                              </span>
-                            </div>
-                            {row.phase === 'forecast' && (
-                              <div className="flex items-center justify-between gap-4 text-[#5E5C56]">
-                                <span>Likely Range:</span>
-                                <span className="font-mono tabular-nums">
-                                  {formatMetric(row.low)} – {formatMetric(row.high)}
-                                </span>
-                              </div>
-                            )}
-                            <div className="flex items-center justify-between gap-4 text-[#5E5C56]">
-                              <span>Est. Orders:</span>
-                              <span className="font-mono tabular-nums">{formatNumber(row.orders)}</span>
-                            </div>
-                          </div>
-                        );
-                      }}
-                    />
-                    <Bar dataKey="expected" radius={[6, 6, 0, 0]} maxBarSize={54}>
-                      {chart6mData.map((entry) => (
-                        <Cell
-                          key={entry.monthKey}
-                          fill={entry.phase === 'observed' ? '#1C1C1A' : '#0F766E'}
-                        />
-                      ))}
-                    </Bar>
-                    <Line
-                      type="monotone"
-                      dataKey="high"
-                      stroke="#0F766E"
-                      strokeOpacity={0.45}
-                      strokeDasharray="4 4"
-                      dot={false}
-                      isAnimationActive={false}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="low"
-                      stroke="#B45309"
-                      strokeOpacity={0.45}
-                      strokeDasharray="4 4"
-                      dot={false}
-                      isAnimationActive={false}
-                    />
-                  </ComposedChart>
-                </ResponsiveContainer>
-              )}
+                              )}
+                            </>
+                          )}
+                        </div>
+                      );
+                    }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="bandBase"
+                    stackId="band"
+                    stroke="none"
+                    fill="transparent"
+                    isAnimationActive={false}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="bandRange"
+                    stackId="band"
+                    stroke="none"
+                    fill="#0F766E"
+                    fillOpacity={0.14}
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="historical"
+                    stroke="#1C1C1A"
+                    strokeWidth={2}
+                    dot={false}
+                    connectNulls={false}
+                    name="Past Sales"
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="forecast"
+                    stroke="#0F766E"
+                    strokeWidth={2.25}
+                    dot={false}
+                    connectNulls={false}
+                    name="Estimated Sales"
+                    isAnimationActive={false}
+                  />
+                </ComposedChart>
+              </ResponsiveContainer>
             </div>
           </div>
         </div>
@@ -607,25 +595,27 @@ export function PredictionModule({
           <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                Plain-English Forecast Breakdown — {selected.productName}
+                Simple Summary — {selected.productName}
               </h3>
               <p className="text-xs text-[#5E5C56] mt-0.5">
-                Clear summary of what is happening, why demand moves this way, when peaks arrive,
-                how the forecast is calculated locally, and what will likely happen next.
+                Easy explanation of how this product is selling and what to expect over the next{' '}
+                {activeDays} days.
               </p>
             </div>
-            <span className="text-xs font-mono text-[#5E5C56]">
-              100% Local Model · No Paid API
-            </span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 divide-y md:divide-y-0 md:divide-x divide-[#EFECE5]">
             {[
-              { code: '01', title: 'What', subtitle: 'Current Performance', body: explanation.what },
-              { code: '02', title: 'Why', subtitle: 'Demand Drivers', body: explanation.why },
-              { code: '03', title: 'When', subtitle: 'Peak Timing & Reorder', body: explanation.when },
-              { code: '04', title: 'How', subtitle: 'Forecast Method', body: explanation.how },
-              { code: '05', title: 'What Will', subtitle: '50-Day & 6-Month Outlook', body: explanation.whatWill },
+              { code: '01', title: 'What', subtitle: 'How it is selling now', body: explanation.what },
+              { code: '02', title: 'Why', subtitle: 'Why sales look like this', body: explanation.why },
+              { code: '03', title: 'When', subtitle: 'Busiest days', body: explanation.when },
+              { code: '04', title: 'How', subtitle: 'How we worked it out', body: explanation.how },
+              {
+                code: '05',
+                title: 'What Next',
+                subtitle: `Next ${activeDays} days`,
+                body: explanation.whatWill,
+              },
             ].map((item) => (
               <div key={item.code} className="p-4 flex flex-col gap-2">
                 <div className="flex items-baseline justify-between gap-2 border-b border-[#EFECE5] pb-2">
@@ -647,18 +637,18 @@ export function PredictionModule({
         <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-col md:flex-row md:items-center md:justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-[#1C1C1A]">
-              All Forecasted Products — {data.selectedStoreName}
+              All Products Prediction ({activeDays} Days) — {data.selectedStoreName}
             </h3>
             <p className="text-xs text-[#5E5C56] mt-0.5">
               {formatNumber(data.summary.totalProductsForecasted)} products ·{' '}
               <span className="text-[#0F766E] font-medium">
-                {data.summary.growingCount} Growing
+                {data.summary.growingCount} Going Up
               </span>{' '}
-              · {data.summary.stableCount} Stable ·{' '}
+              · {data.summary.stableCount} Steady ·{' '}
               <span className="text-[#B91C1C] font-medium">
-                {data.summary.softeningCount} Softening
+                {data.summary.softeningCount} Slowing Down
               </span>{' '}
-              · Click any product to inspect its graph &amp; explanation.
+              · Click any row to see its chart and summary.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -669,27 +659,25 @@ export function PredictionModule({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search product or category..."
-                className="pl-8 pr-3 py-1 text-xs bg-white border border-[#C6C1B5] rounded-lg w-48 focus:outline-none focus:border-[#1C1C1A]"
+                className="pl-8 pr-3 py-1.5 text-xs bg-white border border-[#C6C1B5] rounded-lg w-48 focus:outline-none focus:border-[#1C1C1A]"
               />
             </div>
 
-            <select
+            <SearchableSelect
+              ariaLabel="Filter by sales direction"
               value={trendFilter}
-              onChange={(e) => setTrendFilter(e.target.value as 'ALL' | ForecastTrendLabel)}
-              className="text-xs bg-white border border-[#C6C1B5] rounded-lg px-2.5 py-1 text-[#1C1C1A] focus:outline-none focus:border-[#1C1C1A]"
-            >
-              <option value="ALL">All Trends</option>
-              <option value="Growing">Growing Only</option>
-              <option value="Stable">Stable Only</option>
-              <option value="Softening">Softening Only</option>
-            </select>
+              onChange={(val) => setTrendFilter(val as 'ALL' | ForecastTrendLabel)}
+              options={trendOptions}
+              variant="compact"
+              className="w-[160px]"
+            />
 
             <ExportXlsxButton
               list="prediction-products"
               region={region}
               store={localStore}
-              label="Download Forecasts"
-              extraParams={{ limit: 500 }}
+              label="Download List (.xlsx)"
+              extraParams={{ forecastDays: activeDays, limit: 500 }}
             />
           </div>
         </div>
@@ -699,13 +687,12 @@ export function PredictionModule({
             <thead className="sticky top-0 z-10">
               <tr className="border-b border-[#DDD9CE] bg-[#FAF9F5] text-xs font-medium text-[#5E5C56]">
                 <th className="py-2.5 px-4">Product</th>
-                <th className="py-2.5 px-3 text-right">Observed Sales</th>
-                <th className="py-2.5 px-3 text-right">Trend</th>
-                <th className="py-2.5 px-3 text-right">Next 50 Days</th>
-                <th className="py-2.5 px-3 text-right">50d Qty</th>
-                <th className="py-2.5 px-3 text-right">Next 6 Months</th>
-                <th className="py-2.5 px-3 text-right">6m Qty</th>
-                <th className="py-2.5 px-4 text-right">Confidence</th>
+                <th className="py-2.5 px-3 text-right">Past Sales</th>
+                <th className="py-2.5 px-3 text-right">Direction</th>
+                <th className="py-2.5 px-3 text-right">Next {activeDays}d Sales</th>
+                <th className="py-2.5 px-3 text-right">Next {activeDays}d Qty</th>
+                <th className="py-2.5 px-3 text-right">Next {activeDays}d Bills</th>
+                <th className="py-2.5 px-4 text-right">Reliability</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EFECE5]">
@@ -737,21 +724,18 @@ export function PredictionModule({
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs font-medium">
                       <span className={trendTextClass(p.trend)}>
-                        {p.trend} ({p.momentumPct >= 0 ? '+' : ''}
+                        {friendlyTrend(p.trend)} ({p.momentumPct >= 0 ? '+' : ''}
                         {p.momentumPct.toFixed(1)}%)
                       </span>
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#0F766E]">
-                      {formatCurrency(p.forecast50dRevenue, currencySymbol)}
+                      {formatCurrency(p.forecastRevenue, currencySymbol)}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
-                      {formatQuantity(p.forecast50dQuantity, p.unit)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#1C1C1A]">
-                      {formatCurrency(p.forecast6mRevenue, currencySymbol)}
+                      {formatQuantity(p.forecastQuantity, p.unit)}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
-                      {formatQuantity(p.forecast6mQuantity, p.unit)}
+                      {formatNumber(p.forecastOrders)}
                     </td>
                     <td className="py-2.5 px-4 text-right font-mono tabular-nums text-xs">
                       {formatPct(p.confidencePct, 0)}

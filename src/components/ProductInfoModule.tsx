@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -25,6 +25,7 @@ import {
   formatShortDate,
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
+import { SearchableSelect } from './SearchableSelect.tsx';
 
 interface ProductInfoModuleProps {
   overview: WorkspaceOverview;
@@ -55,6 +56,13 @@ export function ProductInfoModule({
   const [selectedId, setSelectedId] = useState<string | null>(initialProductId || null);
   const [detail, setDetail] = useState<ProductDetailResponse | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+
+  const availableSubCategories = useMemo(() => {
+    if (category !== 'ALL' && overview.categorySubCategories?.[category]) {
+      return overview.categorySubCategories[category];
+    }
+    return overview.subCategories;
+  }, [category, overview.categorySubCategories, overview.subCategories]);
 
   useEffect(() => {
     let cancelled = false;
@@ -132,75 +140,72 @@ export function ProductInfoModule({
             />
           </div>
 
-          <select
+          <SearchableSelect
+            ariaLabel="Filter by category"
             value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="px-3 py-2 text-sm bg-[#FAF9F5] border border-[#DDD9CE] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
-            aria-label="Filter by category"
-          >
-            <option value="ALL">All Categories</option>
-            {overview.categories.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => {
+              setCategory(val);
+              setSubCategory('ALL');
+            }}
+            options={[
+              { value: 'ALL', label: 'All Categories' },
+              ...overview.categories.map((c) => ({ value: c, label: c })),
+            ]}
+            searchPlaceholder="Search category..."
+            className="w-full"
+          />
 
-          <select
+          <SearchableSelect
+            ariaLabel="Filter by sub-category"
             value={subCategory}
-            onChange={(e) => setSubCategory(e.target.value)}
-            className="px-3 py-2 text-sm bg-[#FAF9F5] border border-[#DDD9CE] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
-            aria-label="Filter by sub-category"
-          >
-            <option value="ALL">All Sub-Categories</option>
-            {overview.subCategories.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
+            onChange={setSubCategory}
+            options={[
+              { value: 'ALL', label: 'All Sub-Categories' },
+              ...availableSubCategories.map((c) => ({ value: c, label: c })),
+            ]}
+            searchPlaceholder="Search sub-category..."
+            className="w-full"
+          />
 
-          <select
+          <SearchableSelect
+            ariaLabel="Filter by brand"
             value={brand}
-            onChange={(e) => setBrand(e.target.value)}
-            className="px-3 py-2 text-sm bg-[#FAF9F5] border border-[#DDD9CE] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
-            aria-label="Filter by brand"
-          >
-            <option value="ALL">All Brands</option>
-            {overview.brands.map((b) => (
-              <option key={b} value={b}>
-                {b}
-              </option>
-            ))}
-          </select>
+            onChange={setBrand}
+            options={[
+              { value: 'ALL', label: 'All Brands' },
+              ...overview.brands.map((b) => ({ value: b, label: b })),
+            ]}
+            searchPlaceholder="Search brand..."
+            className="w-full"
+          />
 
           <div className="flex gap-2">
-            <select
+            <SearchableSelect
+              ariaLabel="Filter by unit"
               value={unit}
-              onChange={(e) => setUnit(e.target.value)}
-              className="w-1/2 px-2.5 py-2 text-sm bg-[#FAF9F5] border border-[#DDD9CE] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
-              aria-label="Filter by unit"
-            >
-              <option value="ALL">All Units</option>
-              {overview.units.map((u) => (
-                <option key={u} value={u}>
-                  {u}
-                </option>
-              ))}
-            </select>
-            <select
+              onChange={setUnit}
+              options={[
+                { value: 'ALL', label: 'All Units' },
+                ...overview.units.map((u) => ({ value: u, label: u })),
+              ]}
+              searchPlaceholder="Search unit..."
+              className="w-1/2"
+            />
+            <SearchableSelect
+              ariaLabel="Sort products"
               value={sortBy}
-              onChange={(e) =>
-                setSortBy(e.target.value as 'revenue' | 'quantity' | 'orders' | 'name')
+              onChange={(val) =>
+                setSortBy(val as 'revenue' | 'quantity' | 'orders' | 'name')
               }
-              className="w-1/2 px-2.5 py-2 text-sm bg-[#FAF9F5] border border-[#DDD9CE] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
-              aria-label="Sort products"
-            >
-              <option value="revenue">By Sales</option>
-              <option value="quantity">By Qty</option>
-              <option value="orders">By Orders</option>
-              <option value="name">By Name</option>
-            </select>
+              options={[
+                { value: 'revenue', label: 'By Value' },
+                { value: 'quantity', label: 'By Qty' },
+                { value: 'orders', label: 'By No of Bills' },
+                { value: 'name', label: 'By Name' },
+              ]}
+              searchPlaceholder="Search sort..."
+              className="w-1/2"
+            />
           </div>
         </div>
       </div>
@@ -306,7 +311,7 @@ export function ProductInfoModule({
                       {detail.product.name}
                     </h3>
                     <div className="text-xs text-[#5E5C56] mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="font-mono">SKU {detail.product.productId}</span>
+                      <span className="font-mono">ID {detail.product.productId}</span>
                       <span>·</span>
                       <span>{detail.product.category}</span>
                       <span>/</span>
@@ -320,7 +325,7 @@ export function ProductInfoModule({
                     </div>
                   </div>
                   <div className="text-right">
-                    <div className="text-xs text-[#5E5C56]">Overall Revenue Rank</div>
+                    <div className="text-xs text-[#5E5C56]">Overall Sales Rank</div>
                     <div className="text-lg font-mono tabular-nums font-semibold text-[#1C1C1A]">
                       #{detail.product.rankByRevenue}{' '}
                       <span className="text-xs font-normal text-[#5E5C56]">
@@ -334,12 +339,12 @@ export function ProductInfoModule({
                 {/* Primary Metrics Row */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4">
                   <div>
-                    <div className="text-xs text-[#5E5C56]">Total Revenue</div>
+                    <div className="text-xs text-[#5E5C56]">Total Sales Value</div>
                     <div className="text-lg font-mono tabular-nums font-semibold text-[#1C1C1A] mt-0.5">
                       {formatCurrency(detail.product.totalRevenue, currencySymbol)}
                     </div>
                     <div className="text-xs font-mono text-[#5E5C56]">
-                      {formatPct(detail.product.revenueSharePct, 2)} of scope
+                      {formatPct(detail.product.revenueSharePct, 2)} of total
                     </div>
                   </div>
                   <div>
@@ -352,7 +357,7 @@ export function ProductInfoModule({
                     </div>
                   </div>
                   <div>
-                    <div className="text-xs text-[#5E5C56]">Orders &amp; Reach</div>
+                    <div className="text-xs text-[#5E5C56]">No of Bills &amp; Stores</div>
                     <div className="text-lg font-mono tabular-nums font-semibold text-[#1C1C1A] mt-0.5">
                       {formatNumber(detail.product.orderCount)}
                     </div>
@@ -362,12 +367,12 @@ export function ProductInfoModule({
                     </div>
                   </div>
                   <div>
-                    <div className="text-xs text-[#5E5C56]">MRP &amp; Discounting</div>
+                    <div className="text-xs text-[#5E5C56]">MRP &amp; Discounts</div>
                     <div className="text-lg font-mono tabular-nums font-semibold text-[#1C1C1A] mt-0.5">
                       {formatCurrencyExact(detail.product.avgMrp, currencySymbol)}
                     </div>
                     <div className="text-xs font-mono text-[#5E5C56]">
-                      Disc {formatPct(detail.product.discountRatePct, 1)} · Voids {detail.product.voidCount}
+                      Discount {formatPct(detail.product.discountRatePct, 1)} · Voids {detail.product.voidCount}
                     </div>
                   </div>
                 </div>
@@ -394,7 +399,7 @@ export function ProductInfoModule({
                         </span>
                         <span className="text-xs text-[#5E5C56]">
                           {formatQuantity(detail.topStore.quantity, detail.product.unit)} ·{' '}
-                          {formatNumber(detail.topStore.orders)} orders
+                          {formatNumber(detail.topStore.orders)} bills
                         </span>
                       </div>
                     </>
@@ -422,7 +427,7 @@ export function ProductInfoModule({
                         </span>
                         <span className="text-xs text-[#5E5C56]">
                           {formatQuantity(detail.leastStore.quantity, detail.product.unit)} ·{' '}
-                          {formatNumber(detail.leastStore.orders)} orders
+                          {formatNumber(detail.leastStore.orders)} bills
                         </span>
                       </div>
                     </>
@@ -462,7 +467,7 @@ export function ProductInfoModule({
                         <Tooltip
                           formatter={(val: unknown) => [
                             formatCurrencyExact(Number(val), currencySymbol),
-                            'Revenue',
+                            'Value',
                           ]}
                           labelFormatter={(l) => `Date: ${l}`}
                           contentStyle={{
@@ -512,8 +517,8 @@ export function ProductInfoModule({
                         <th className="py-2.5 px-4">Store</th>
                         <th className="py-2.5 px-4">Region</th>
                         <th className="py-2.5 px-4 text-right">Quantity</th>
-                        <th className="py-2.5 px-4 text-right">Orders</th>
-                        <th className="py-2.5 px-4 text-right">Revenue</th>
+                        <th className="py-2.5 px-4 text-right">No of Bills</th>
+                        <th className="py-2.5 px-4 text-right">Value</th>
                         <th className="py-2.5 px-4 text-right">Share</th>
                       </tr>
                     </thead>

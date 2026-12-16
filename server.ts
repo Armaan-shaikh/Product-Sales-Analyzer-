@@ -79,6 +79,7 @@ const VALID_EXPORT_LISTS = new Set<string>([
   'concentration-buckets',
   'concentration-pareto',
   'concentration-categories',
+  'concentration-tier',
   'comparison-products',
   'comparison-locations',
   'top-of-store-top',
@@ -479,7 +480,14 @@ async function startServer() {
     const locationDimension = qStr(req.query.locationDimension) === 'store' ? 'store' : 'region';
     const metricRaw = qStr(req.query.metric);
     const metric = metricRaw === 'quantity' || metricRaw === 'orders' ? metricRaw : 'revenue';
-    const viewMode = qStr(req.query.viewMode) === 'quantity' ? 'quantity' : 'revenue';
+    const viewModeRaw = qStr(req.query.viewMode);
+    const viewMode =
+      viewModeRaw === 'quantity' || viewModeRaw === 'orders' ? viewModeRaw : 'revenue';
+    const tierRaw = qStr(req.query.tier);
+    const tier =
+      tierRaw === '50' || tierRaw === '80' || tierRaw === '90' || tierRaw === 'tail' || tierRaw === 'all'
+        ? tierRaw
+        : undefined;
     const rawIds = qStr(req.query.productIds) || '';
     const productIds = rawIds
       .split(',')
@@ -500,6 +508,8 @@ async function startServer() {
         sortBy: qStr(req.query.sortBy),
         limit: qNum(req.query.limit, 100, 10, 20000),
         viewMode,
+        tier,
+        forecastDays: qNum(req.query.forecastDays, 30, 1, 365),
         productId: qStr(req.query.productId),
         productIds,
         mode,
@@ -594,7 +604,9 @@ async function startServer() {
   });
 
   app.get('/api/analytics/contribution', (req, res) => {
-    const sortBy = qStr(req.query.viewMode) === 'quantity' ? 'quantity' : 'revenue';
+    const viewModeRaw = qStr(req.query.viewMode);
+    const sortBy =
+      viewModeRaw === 'quantity' || viewModeRaw === 'orders' ? viewModeRaw : 'revenue';
     res.json(
       analyticsStore.getContribution(
         {
@@ -643,6 +655,8 @@ async function startServer() {
       analyticsStore.getTopOfStore({
         region: qStr(req.query.region),
         store: qStr(req.query.store),
+        category: qStr(req.query.category),
+        subCategory: qStr(req.query.subCategory),
         topN: qNum(req.query.topN, 25, 10, 50),
         bottomN: qNum(req.query.bottomN, 15, 5, 25),
         metric,
@@ -656,6 +670,7 @@ async function startServer() {
         region: qStr(req.query.region),
         store: qStr(req.query.store),
         productId: qStr(req.query.productId),
+        forecastDays: qNum(req.query.forecastDays, 30, 1, 365),
         limit: qNum(req.query.limit, 150, 10, 500),
       }),
     );
@@ -711,6 +726,9 @@ async function startServer() {
       analyticsStore.getDataChecks({
         region: qStr(req.query.region),
         store: qStr(req.query.store),
+        category: qStr(req.query.category),
+        subCategory: qStr(req.query.subCategory),
+        issueCode: qStr(req.query.issueCode),
         discountThresholdPct: qNum(req.query.discountThresholdPct, 25, 1, 95),
         flagScientificBarcodes: qStr(req.query.flagScientificBarcodes) !== 'false',
       }),
@@ -721,6 +739,9 @@ async function startServer() {
     const data = analyticsStore.getDataChecks({
       region: qStr(req.query.region),
       store: qStr(req.query.store),
+      category: qStr(req.query.category),
+      subCategory: qStr(req.query.subCategory),
+      issueCode: qStr(req.query.issueCode),
       discountThresholdPct: qNum(req.query.discountThresholdPct, 25, 1, 95),
       flagScientificBarcodes: qStr(req.query.flagScientificBarcodes) !== 'false',
     });

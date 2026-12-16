@@ -14,7 +14,9 @@ export interface ListExportParams {
   search?: string;
   sortBy?: string;
   limit?: number;
-  viewMode?: 'revenue' | 'quantity';
+  viewMode?: 'revenue' | 'quantity' | 'orders';
+  tier?: '50' | '80' | '90' | 'tail' | 'all';
+  forecastDays?: number;
   productId?: string;
   productIds?: string[];
   mode?: 'products' | 'locations';
@@ -305,7 +307,10 @@ export async function buildListWorkbookBuffer(
     }
 
     case 'contribution-products': {
-      const viewMode = params.viewMode === 'quantity' ? 'quantity' : 'revenue';
+      const viewMode =
+        params.viewMode === 'quantity' || params.viewMode === 'orders'
+          ? params.viewMode
+          : 'revenue';
       const contrib = analyticsStore.getContribution(
         { region: params.region, store: params.store },
         { productLimit: 20000, sortBy: viewMode },
@@ -325,8 +330,13 @@ export async function buildListWorkbookBuffer(
           'Sales Share %',
           'Quantity Sold',
           'Qty Share %',
-          'Orders',
-          viewMode === 'quantity' ? 'Cumulative Qty %' : 'Cumulative Sales %',
+          'No of Bills',
+          'Bills Share %',
+          viewMode === 'quantity'
+            ? 'Cumulative Qty %'
+            : viewMode === 'orders'
+              ? 'Cumulative Bills %'
+              : 'Cumulative Sales %',
         ],
         contrib.byProduct.map((p, idx) => [
           idx + 1,
@@ -340,6 +350,7 @@ export async function buildListWorkbookBuffer(
           Number(p.quantity.toFixed(3)),
           Number(p.quantitySharePct.toFixed(3)),
           p.orders,
+          Number(p.ordersSharePct.toFixed(3)),
           Number(p.cumulativeRevenuePct.toFixed(2)),
         ]),
       );
@@ -348,7 +359,10 @@ export async function buildListWorkbookBuffer(
     }
 
     case 'contribution-categories': {
-      const viewMode = params.viewMode === 'quantity' ? 'quantity' : 'revenue';
+      const viewMode =
+        params.viewMode === 'quantity' || params.viewMode === 'orders'
+          ? params.viewMode
+          : 'revenue';
       const contrib = analyticsStore.getContribution(
         { region: params.region, store: params.store },
         { productLimit: 10, sortBy: viewMode },
@@ -356,7 +370,17 @@ export async function buildListWorkbookBuffer(
       addSingleListSheet(
         wb,
         'Category Share',
-        ['Rank', 'Category', 'SKUs', 'Sales Value', 'Sales Share %', 'Quantity', 'Qty Share %', 'Orders'],
+        [
+          'Rank',
+          'Category',
+          'Products',
+          'Sales Value',
+          'Sales Share %',
+          'Quantity',
+          'Qty Share %',
+          'No of Bills',
+          'Bills Share %',
+        ],
         contrib.byCategory.map((c, idx) => [
           idx + 1,
           c.name,
@@ -366,6 +390,7 @@ export async function buildListWorkbookBuffer(
           Number(c.quantity.toFixed(3)),
           Number(c.quantitySharePct.toFixed(2)),
           c.orders,
+          Number(c.ordersSharePct.toFixed(2)),
         ]),
       );
       fileBase = `category-contribution-by-${viewMode}-${scopeSlug}`;
@@ -373,7 +398,10 @@ export async function buildListWorkbookBuffer(
     }
 
     case 'contribution-subcategories': {
-      const viewMode = params.viewMode === 'quantity' ? 'quantity' : 'revenue';
+      const viewMode =
+        params.viewMode === 'quantity' || params.viewMode === 'orders'
+          ? params.viewMode
+          : 'revenue';
       const contrib = analyticsStore.getContribution(
         { region: params.region, store: params.store },
         { productLimit: 500, sortBy: viewMode },
@@ -389,7 +417,8 @@ export async function buildListWorkbookBuffer(
           'Sales Share %',
           'Quantity',
           'Qty Share %',
-          'Orders',
+          'No of Bills',
+          'Bills Share %',
         ],
         contrib.bySubCategory.map((s, idx) => [
           idx + 1,
@@ -400,6 +429,7 @@ export async function buildListWorkbookBuffer(
           Number(s.quantity.toFixed(3)),
           Number(s.quantitySharePct.toFixed(2)),
           s.orders,
+          Number(s.ordersSharePct.toFixed(2)),
         ]),
       );
       fileBase = `subcategory-contribution-by-${viewMode}-${scopeSlug}`;
@@ -454,7 +484,7 @@ export async function buildListWorkbookBuffer(
       addSingleListSheet(
         wb,
         'Category Concentration',
-        ['Category', 'Active SKUs', 'Category Revenue', 'Top 5 Share %', 'Top 10 Share %'],
+        ['Category', 'Active Products', 'Category Sales', 'Top 5 Share %', 'Top 10 Share %'],
         conc.categoryConcentration.map((c) => [
           c.category,
           c.totalProducts,
@@ -464,6 +494,60 @@ export async function buildListWorkbookBuffer(
         ]),
       );
       fileBase = `category-concentration-${scopeSlug}`;
+      break;
+    }
+
+    case 'concentration-tier': {
+      const conc = analyticsStore.getConcentration({ region: params.region, store: params.store });
+      const tier = params.tier || '80';
+      let list = conc.rankedProducts;
+      let sheetTitle = 'All Active Products';
+      if (tier === '50') {
+        list = conc.rankedProducts.slice(0, conc.productsFor50Pct);
+        sheetTitle = 'Products for 50% Sales';
+      } else if (tier === '80') {
+        list = conc.rankedProducts.slice(0, conc.productsFor80Pct);
+        sheetTitle = 'Products for 80% Sales';
+      } else if (tier === '90') {
+        list = conc.rankedProducts.slice(0, conc.productsFor90Pct);
+        sheetTitle = 'Products for 90% Sales';
+      } else if (tier === 'tail') {
+        list = conc.rankedProducts.slice(conc.productsFor90Pct);
+        sheetTitle = 'Slow-Moving Tail (Last 10%)';
+      }
+      addSingleListSheet(
+        wb,
+        sheetTitle,
+        [
+          'Rank',
+          'Product ID',
+          'Product Name',
+          'Category',
+          'Sub Category',
+          'Brand',
+          'Unit',
+          'No of Bills',
+          'Quantity',
+          'Sales Value',
+          'Sales Share %',
+          'Cumulative Sales %',
+        ],
+        list.map((p) => [
+          p.rank,
+          p.productId,
+          p.name,
+          p.category,
+          p.subCategory,
+          p.brand,
+          p.unit,
+          p.orders,
+          Number(p.quantity.toFixed(3)),
+          Number(p.revenue.toFixed(2)),
+          Number(p.revenueSharePct.toFixed(3)),
+          Number(p.cumulativeRevenuePct.toFixed(2)),
+        ]),
+      );
+      fileBase = `concentration-tier-${tier}-${scopeSlug}`;
       break;
     }
 
@@ -588,6 +672,8 @@ export async function buildListWorkbookBuffer(
       const data = analyticsStore.getTopOfStore({
         region: params.region,
         store: params.store,
+        category: params.category,
+        subCategory: params.subCategory,
         topN,
         bottomN: params.bottomN || 15,
         metric,
@@ -604,9 +690,9 @@ export async function buildListWorkbookBuffer(
           'Sub Category',
           'Brand',
           'Unit',
-          'Sales',
+          'Sales Value',
           'Quantity',
-          'Orders',
+          'No of Bills',
           'Sales Share %',
         ],
         data.topProducts.map((p, i) => [
@@ -633,6 +719,8 @@ export async function buildListWorkbookBuffer(
       const data = analyticsStore.getTopOfStore({
         region: params.region,
         store: params.store,
+        category: params.category,
+        subCategory: params.subCategory,
         topN: params.topN || 25,
         bottomN,
         metric,
@@ -649,9 +737,9 @@ export async function buildListWorkbookBuffer(
           'Sub Category',
           'Brand',
           'Unit',
-          'Sales',
+          'Sales Value',
           'Quantity',
-          'Orders',
+          'No of Bills',
           'Sales Share %',
         ],
         data.bottomProducts.map((p, i) => [
@@ -808,33 +896,49 @@ export async function buildListWorkbookBuffer(
       const data = analyticsStore.getDataChecks({
         region: params.region,
         store: params.store,
+        category: params.category,
+        subCategory: params.subCategory,
         discountThresholdPct: params.discountThresholdPct ?? 25,
         flagScientificBarcodes: params.flagScientificBarcodes ?? true,
       });
       addSingleListSheet(
         wb,
-        'Inconsistent Products',
-        ['Product ID', 'Inconsistency Type', 'Conflicting Values Observed', 'Rows'],
+        'Conflicting Product Info',
+        [
+          'Product ID',
+          'Product Name',
+          'Category',
+          'Sub Category',
+          'Conflict Type',
+          'Conflicting Values Seen',
+          'Rows',
+        ],
         data.inconsistentProducts.map((i) => [
           i.productId,
+          i.productName,
+          i.category,
+          i.subCategory,
           i.issueType,
           i.values.join(' | '),
           i.occurrences,
         ]),
       );
-      fileBase = `inconsistent-products-${scopeSlug}`;
+      fileBase = `conflicting-product-info-${scopeSlug}`;
       break;
     }
 
     case 'data-checks-flagged': {
+      const issueFilter =
+        params.issueCode && params.issueCode !== 'ALL' ? params.issueCode : undefined;
       const data = analyticsStore.getDataChecks({
         region: params.region,
         store: params.store,
+        category: params.category,
+        subCategory: params.subCategory,
+        issueCode: issueFilter,
         discountThresholdPct: params.discountThresholdPct ?? 25,
         flagScientificBarcodes: params.flagScientificBarcodes ?? true,
       });
-      const issueFilter =
-        params.issueCode && params.issueCode !== 'ALL' ? params.issueCode : undefined;
       const filteredSamples = issueFilter
         ? data.samples.filter((s) => s.issueCode === issueFilter)
         : data.samples;
@@ -849,11 +953,13 @@ export async function buildListWorkbookBuffer(
           'Row Number',
           'Region',
           'Store Name',
-          'Order ID',
+          'Bill / Order ID',
           'Product ID',
           'Product Name',
-          'Check Flag',
-          'Observed Value',
+          'Category',
+          'Sub Category',
+          'Check Note',
+          'Found Value',
         ],
         filteredSamples.map((s) => [
           s.issueCode,
@@ -865,6 +971,8 @@ export async function buildListWorkbookBuffer(
           s.orderId,
           s.productId,
           s.productName,
+          s.category,
+          s.subCategory,
           s.detail,
           s.observedValue,
         ]),
@@ -875,15 +983,17 @@ export async function buildListWorkbookBuffer(
     }
 
     case 'prediction-products': {
+      const forecastDays = Math.round(Math.min(365, Math.max(1, params.forecastDays ?? 30)));
       const data = analyticsStore.getPrediction({
         region: params.region,
         store: params.store,
         productId: params.productId,
+        forecastDays,
         limit: params.limit || 500,
       });
       addSingleListSheet(
         wb,
-        'Product Forecasts 50d & 6m',
+        `Prediction (${forecastDays}d)`,
         [
           'Rank',
           'Store Name',
@@ -892,20 +1002,17 @@ export async function buildListWorkbookBuffer(
           'Product Name',
           'Category',
           'Unit',
-          'Observed Sales',
-          'Observed Qty',
-          'Observed Orders',
+          'Past Sales Value',
+          'Past Qty',
+          'Past No of Bills',
           'Trend',
-          'Momentum %',
-          '50d Forecast Sales',
-          '50d Low Sales',
-          '50d High Sales',
-          '50d Forecast Qty',
-          '6m Forecast Sales',
-          '6m Low Sales',
-          '6m High Sales',
-          '6m Forecast Qty',
-          'Confidence %',
+          'Change %',
+          `${forecastDays}d Expected Sales`,
+          `${forecastDays}d Low Estimate`,
+          `${forecastDays}d High Estimate`,
+          `${forecastDays}d Expected Qty`,
+          `${forecastDays}d Expected Bills`,
+          'Reliability %',
         ],
         data.products.map((p, idx) => [
           idx + 1,
@@ -920,18 +1027,15 @@ export async function buildListWorkbookBuffer(
           p.observedOrders,
           p.trend,
           Number(p.momentumPct.toFixed(2)),
-          Number(p.forecast50dRevenue.toFixed(2)),
-          Number(p.forecast50dRevenueLow.toFixed(2)),
-          Number(p.forecast50dRevenueHigh.toFixed(2)),
-          Number(p.forecast50dQuantity.toFixed(2)),
-          Number(p.forecast6mRevenue.toFixed(2)),
-          Number(p.forecast6mRevenueLow.toFixed(2)),
-          Number(p.forecast6mRevenueHigh.toFixed(2)),
-          Number(p.forecast6mQuantity.toFixed(2)),
+          Number(p.forecastRevenue.toFixed(2)),
+          Number(p.forecastRevenueLow.toFixed(2)),
+          Number(p.forecastRevenueHigh.toFixed(2)),
+          Number(p.forecastQuantity.toFixed(2)),
+          p.forecastOrders,
           p.confidencePct,
         ]),
       );
-      fileBase = `prediction-50d-6m-${slugify(data.selectedStoreName || scopeSlug)}`;
+      fileBase = `prediction-${forecastDays}d-${slugify(data.selectedStoreName || scopeSlug)}`;
       break;
     }
 

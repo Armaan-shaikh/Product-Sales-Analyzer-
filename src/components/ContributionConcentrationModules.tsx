@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -12,6 +12,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { ChevronRight, Search, X } from 'lucide-react';
 import type {
   ConcentrationResponse,
   ContributionResponse,
@@ -44,7 +45,7 @@ export function ProductContributionModule({
 }: ContributionModuleProps) {
   const [data, setData] = useState<ContributionResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [viewMode, setViewMode] = useState<'revenue' | 'quantity'>('revenue');
+  const [viewMode, setViewMode] = useState<'revenue' | 'quantity' | 'orders'>('revenue');
 
   useEffect(() => {
     let cancelled = false;
@@ -68,6 +69,41 @@ export function ProductContributionModule({
 
   const topProd = data.byProduct[0];
   const topCat = data.byCategory[0];
+  const shareField =
+    viewMode === 'quantity'
+      ? 'quantitySharePct'
+      : viewMode === 'orders'
+        ? 'ordersSharePct'
+        : 'revenueSharePct';
+  const shareModeLabel =
+    viewMode === 'quantity'
+      ? '% of Quantity'
+      : viewMode === 'orders'
+        ? '% of No of Bills'
+        : '% of Sales Value';
+
+  const getProductHeadlineText = () => {
+    if (!topProd) return 'No sales data in selected scope.';
+    if (viewMode === 'orders') {
+      return `${topProd.name} appeared on ${formatPct(topProd.ordersSharePct, 2)} of product lines (${formatNumber(topProd.orders)} bills)${
+        topCat
+          ? `, while ${topCat.name} led all categories at ${formatPct(topCat.ordersSharePct, 1)}.`
+          : '.'
+      }`;
+    }
+    if (viewMode === 'quantity') {
+      return `${topProd.name} made up ${formatPct(topProd.quantitySharePct, 2)} of total quantity (${formatQuantity(topProd.quantity, topProd.unit)})${
+        topCat
+          ? `, while ${topCat.name} led all categories at ${formatPct(topCat.quantitySharePct, 1)}.`
+          : '.'
+      }`;
+    }
+    return `${topProd.name} brought in ${formatPct(topProd.revenueSharePct, 2)} of total sales (${formatCurrency(topProd.revenue, currencySymbol)})${
+      topCat
+        ? `, while ${topCat.name} led all categories at ${formatPct(topCat.revenueSharePct, 1)}.`
+        : '.'
+    }`;
+  };
 
   return (
     <div className="space-y-6">
@@ -75,36 +111,28 @@ export function ProductContributionModule({
       <div className="bg-white border border-[#DDD9CE] rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="text-xs font-medium text-[#5E5C56]">{data.scopeLabel}</div>
-          <p className="text-base font-semibold text-[#1C1C1A]">
-            {topProd
-              ? `${topProd.name} contributed ${formatPct(topProd.revenueSharePct, 2)} of total sales (${formatCurrency(topProd.revenue, currencySymbol)})${
-                  topCat
-                    ? `, while ${topCat.name} led all categories at ${formatPct(topCat.revenueSharePct, 1)}.`
-                    : '.'
-                }`
-              : 'No contribution data in selected scope.'}
-          </p>
+          <p className="text-base font-semibold text-[#1C1C1A]">{getProductHeadlineText()}</p>
         </div>
 
         <div className="flex items-center gap-1 p-1 bg-[#F6F5F0] border border-[#DDD9CE] rounded-lg">
-          <button
-            type="button"
-            onClick={() => setViewMode('revenue')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              viewMode === 'revenue' ? 'bg-[#1C1C1A] text-white' : 'text-[#5E5C56]'
-            }`}
-          >
-            Sales Value Share
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('quantity')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              viewMode === 'quantity' ? 'bg-[#1C1C1A] text-white' : 'text-[#5E5C56]'
-            }`}
-          >
-            Quantity Share
-          </button>
+          {(
+            [
+              { id: 'revenue', label: 'Value' },
+              { id: 'quantity', label: 'Quantity' },
+              { id: 'orders', label: 'No of Bills' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setViewMode(tab.id)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                viewMode === tab.id ? 'bg-[#1C1C1A] text-white' : 'text-[#5E5C56]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -113,7 +141,7 @@ export function ProductContributionModule({
         <div className="lg:col-span-5 bg-white border border-[#DDD9CE] rounded-xl p-5">
           <div className="flex items-center justify-between gap-2 mb-4">
             <h3 className="text-sm font-semibold text-[#1C1C1A]">
-              Category Share ({viewMode === 'revenue' ? '% of Sales' : '% of Quantity'})
+              Category Share ({shareModeLabel})
             </h3>
             <ExportXlsxButton
               list="contribution-categories"
@@ -154,11 +182,7 @@ export function ProductContributionModule({
                     fontSize: 12,
                   }}
                 />
-                <Bar
-                  dataKey={viewMode === 'revenue' ? 'revenueSharePct' : 'quantitySharePct'}
-                  radius={[0, 4, 4, 0]}
-                  barSize={24}
-                >
+                <Bar dataKey={shareField} radius={[0, 4, 4, 0]} barSize={24}>
                   {data.byCategory.map((entry, index) => (
                     <Cell key={entry.name} fill={BAR_COLORS[index % BAR_COLORS.length]} />
                   ))}
@@ -167,28 +191,39 @@ export function ProductContributionModule({
             </ResponsiveContainer>
           </div>
           <div className="mt-4 pt-3 border-t border-[#EFECE5] space-y-2">
-            {data.byCategory.map((cat) => (
-              <div key={cat.name} className="flex items-center justify-between text-xs">
-                <span className="text-[#1C1C1A] font-medium">
-                  {cat.name}{' '}
-                  <span className="text-[#5E5C56] font-normal">({cat.productCount} SKUs)</span>
-                </span>
-                <span className="font-mono tabular-nums text-[#1C1C1A]">
-                  {formatCurrency(cat.revenue, currencySymbol)} ·{' '}
-                  {formatPct(
-                    viewMode === 'revenue' ? cat.revenueSharePct : cat.quantitySharePct,
-                    1,
-                  )}
-                </span>
-              </div>
-            ))}
+            {data.byCategory.map((cat) => {
+              const catShare =
+                viewMode === 'quantity'
+                  ? cat.quantitySharePct
+                  : viewMode === 'orders'
+                    ? cat.ordersSharePct
+                    : cat.revenueSharePct;
+              return (
+                <div key={cat.name} className="flex items-center justify-between text-xs">
+                  <span className="text-[#1C1C1A] font-medium">
+                    {cat.name}{' '}
+                    <span className="text-[#5E5C56] font-normal">
+                      ({cat.productCount} products)
+                    </span>
+                  </span>
+                  <span className="font-mono tabular-nums text-[#1C1C1A]">
+                    {viewMode === 'orders'
+                      ? `${formatNumber(cat.orders)} bills`
+                      : viewMode === 'quantity'
+                        ? formatNumber(cat.quantity, 1)
+                        : formatCurrency(cat.revenue, currencySymbol)}{' '}
+                    · {formatPct(catShare, 1)}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
 
         <div className="lg:col-span-7 bg-white border border-[#DDD9CE] rounded-xl p-5">
           <div className="flex items-center justify-between gap-2 mb-4">
             <h3 className="text-sm font-semibold text-[#1C1C1A]">
-              Top Sub-Categories by Contribution
+              Top Sub-Categories ({shareModeLabel})
             </h3>
             <ExportXlsxButton
               list="contribution-subcategories"
@@ -220,7 +255,7 @@ export function ProductContributionModule({
                   stroke="#DDD9CE"
                 />
                 <Tooltip
-                  formatter={(val: unknown) => [formatPct(Number(val), 2), 'Contribution']}
+                  formatter={(val: unknown) => [formatPct(Number(val), 2), 'Share']}
                   contentStyle={{
                     backgroundColor: '#FFFFFF',
                     borderColor: '#DDD9CE',
@@ -228,12 +263,7 @@ export function ProductContributionModule({
                     fontSize: 12,
                   }}
                 />
-                <Bar
-                  dataKey={viewMode === 'revenue' ? 'revenueSharePct' : 'quantitySharePct'}
-                  fill="#0F766E"
-                  radius={[0, 4, 4, 0]}
-                  barSize={18}
-                />
+                <Bar dataKey={shareField} fill="#0F766E" radius={[0, 4, 4, 0]} barSize={18} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -245,10 +275,10 @@ export function ProductContributionModule({
         <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-[#1C1C1A]">
-              Individual Product Shares of Total Sales &amp; Quantity
+              Each Product&apos;s Share of Value, Quantity &amp; Bills
             </h3>
             <span className="text-xs font-mono text-[#5E5C56]">
-              Total Scope Sales: {formatCurrency(data.totalRevenue, currencySymbol)}
+              Total Sales: {formatCurrency(data.totalRevenue, currencySymbol)}
             </span>
           </div>
           <ExportXlsxButton
@@ -265,53 +295,69 @@ export function ProductContributionModule({
               <tr className="border-b border-[#DDD9CE] bg-[#FAF9F5] text-xs font-medium text-[#5E5C56]">
                 <th className="py-2.5 px-4">Product</th>
                 <th className="py-2.5 px-4">Category</th>
-                <th className="py-2.5 px-4 text-right">Sales Value</th>
-                <th className="py-2.5 px-4 text-right">Sales Share</th>
-                <th className="py-2.5 px-4 w-44">Visual Share</th>
-                <th className="py-2.5 px-4 text-right">Qty Share</th>
-                <th className="py-2.5 px-4 text-right">Cumulative</th>
+                <th className="py-2.5 px-3 text-right">Value</th>
+                <th className="py-2.5 px-3 text-right">Value Share</th>
+                <th className="py-2.5 px-4 w-36">Visual Share</th>
+                <th className="py-2.5 px-3 text-right">Qty Share</th>
+                <th className="py-2.5 px-3 text-right">No of Bills</th>
+                <th className="py-2.5 px-3 text-right">Bills Share</th>
+                <th className="py-2.5 px-4 text-right">Running Total</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EFECE5]">
-              {data.byProduct.slice(0, 100).map((p) => (
-                <tr
-                  key={p.productId}
-                  onClick={() => onSelectProduct(p.productId)}
-                  className="hover:bg-[#FAF9F5] cursor-pointer"
-                >
-                  <td className="py-2.5 px-4">
-                    <div className="font-medium text-[#1C1C1A]">{p.name}</div>
-                    <div className="text-xs text-[#5E5C56]">
-                      {p.productId} · {formatQuantity(p.quantity, p.unit)}
-                    </div>
-                  </td>
-                  <td className="py-2.5 px-4 text-xs text-[#5E5C56]">
-                    {p.category} / {p.subCategory}
-                  </td>
-                  <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                    {formatCurrency(p.revenue, currencySymbol)}
-                  </td>
-                  <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-[#1C1C1A]">
-                    {formatPct(p.revenueSharePct, 2)}
-                  </td>
-                  <td className="py-2.5 px-4">
-                    <div className="w-full h-2 bg-[#EFECE5] rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-[#1C1C1A]"
-                        style={{
-                          width: `${Math.min(100, (viewMode === 'quantity' ? p.quantitySharePct : p.revenueSharePct) * 4)}%`,
-                        }}
-                      />
-                    </div>
-                  </td>
-                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
-                    {formatPct(p.quantitySharePct, 2)}
-                  </td>
-                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
-                    {formatPct(p.cumulativeRevenuePct, 1)}
-                  </td>
-                </tr>
-              ))}
+              {data.byProduct.slice(0, 100).map((p) => {
+                const activeShare =
+                  viewMode === 'quantity'
+                    ? p.quantitySharePct
+                    : viewMode === 'orders'
+                      ? p.ordersSharePct
+                      : p.revenueSharePct;
+                return (
+                  <tr
+                    key={p.productId}
+                    onClick={() => onSelectProduct(p.productId)}
+                    className="hover:bg-[#FAF9F5] cursor-pointer"
+                  >
+                    <td className="py-2.5 px-4">
+                      <div className="font-medium text-[#1C1C1A]">{p.name}</div>
+                      <div className="text-xs text-[#5E5C56]">
+                        {p.productId} · {formatQuantity(p.quantity, p.unit)}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-4 text-xs text-[#5E5C56]">
+                      {p.category} / {p.subCategory}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      {formatCurrency(p.revenue, currencySymbol)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#1C1C1A]">
+                      {formatPct(p.revenueSharePct, 2)}
+                    </td>
+                    <td className="py-2.5 px-4">
+                      <div className="w-full h-2 bg-[#EFECE5] rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-[#1C1C1A]"
+                          style={{
+                            width: `${Math.min(100, activeShare * 4)}%`,
+                          }}
+                        />
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
+                      {formatPct(p.quantitySharePct, 2)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-[#1C1C1A]">
+                      {formatNumber(p.orders)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
+                      {formatPct(p.ordersSharePct, 2)}
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
+                      {formatPct(p.cumulativeRevenuePct, 1)}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -326,6 +372,8 @@ interface ConcentrationModuleProps {
   currencySymbol: string;
 }
 
+type ConcentrationTier = '50' | '80' | '90' | 'tail';
+
 export function ProductConcentrationModule({
   region,
   store,
@@ -333,6 +381,8 @@ export function ProductConcentrationModule({
 }: ConcentrationModuleProps) {
   const [data, setData] = useState<ConcentrationResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [selectedTier, setSelectedTier] = useState<ConcentrationTier | null>(null);
+  const [tierSearch, setTierSearch] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -350,60 +400,265 @@ export function ProductConcentrationModule({
     };
   }, [region, store]);
 
+  const tierProducts = useMemo(() => {
+    if (!data || !selectedTier) return [];
+    let slice = data.rankedProducts;
+    if (selectedTier === '50') slice = data.rankedProducts.slice(0, data.productsFor50Pct);
+    else if (selectedTier === '80') slice = data.rankedProducts.slice(0, data.productsFor80Pct);
+    else if (selectedTier === '90') slice = data.rankedProducts.slice(0, data.productsFor90Pct);
+    else if (selectedTier === 'tail') slice = data.rankedProducts.slice(data.productsFor90Pct);
+
+    const q = tierSearch.trim().toLowerCase();
+    if (!q) return slice;
+    return slice.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.productId.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q) ||
+        p.subCategory.toLowerCase().includes(q),
+    );
+  }, [data, selectedTier, tierSearch]);
+
   if (loading || !data) {
     return <div className="h-96 bg-white border border-[#DDD9CE] rounded-xl animate-pulse" />;
   }
 
+  const tailCount = Math.max(0, data.totalProducts - data.productsFor90Pct);
+
+  const tierTitles: Record<ConcentrationTier, { title: string; subtitle: string }> = {
+    '50': {
+      title: `Products Making 50% of Sales (${formatNumber(data.productsFor50Pct)} products)`,
+      subtitle: 'Your highest-earning core products that bring in the first half of all sales',
+    },
+    '80': {
+      title: `Products Making 80% of Sales (${formatNumber(data.productsFor80Pct)} products)`,
+      subtitle: 'Main products that bring in 80% of total sales in this selection',
+    },
+    '90': {
+      title: `Products Making 90% of Sales (${formatNumber(data.productsFor90Pct)} products)`,
+      subtitle: 'Products that together bring in 90% of all sales',
+    },
+    tail: {
+      title: `Remaining Slow Products — Last 10% of Sales (${formatNumber(tailCount)} products)`,
+      subtitle: 'Slow-moving products at the bottom that together make the remaining 10% of sales',
+    },
+  };
+
+  const toggleTier = (tier: ConcentrationTier) => {
+    setTierSearch('');
+    setSelectedTier((prev) => (prev === tier ? null : tier));
+  };
+
   return (
     <div className="space-y-6">
-      {/* KPI Dependency Summary */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">SKUs for 50% of Sales</div>
+      {/* KPI Dependency Summary (Click any card to see the complete product list) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <button
+          type="button"
+          onClick={() => toggleTier('50')}
+          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
+            selectedTier === '50'
+              ? 'border-[#1C1C1A] ring-2 ring-[#1C1C1A]/10'
+              : 'border-[#DDD9CE] hover:border-[#1C1C1A]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs text-[#5E5C56]">Products for 50% of Sales</div>
+            <ChevronRight className="w-3.5 h-3.5 text-[#5E5C56]" />
+          </div>
           <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
             {formatNumber(data.productsFor50Pct)}
           </div>
           <div className="text-xs text-[#5E5C56] mt-0.5">
-            out of {formatNumber(data.totalProducts)} active products (
+            out of {formatNumber(data.totalProducts)} products (
             {formatPct(data.totalProducts > 0 ? (data.productsFor50Pct / data.totalProducts) * 100 : 0, 1)})
           </div>
-        </div>
-        <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">SKUs for 80% of Sales (Pareto)</div>
+          <div className="text-[11px] font-medium text-[#0F766E] mt-2">
+            Click to view full list
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => toggleTier('80')}
+          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
+            selectedTier === '80'
+              ? 'border-[#1C1C1A] ring-2 ring-[#1C1C1A]/10'
+              : 'border-[#DDD9CE] hover:border-[#1C1C1A]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs text-[#5E5C56]">Products for 80% of Sales</div>
+            <ChevronRight className="w-3.5 h-3.5 text-[#5E5C56]" />
+          </div>
           <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
             {formatNumber(data.productsFor80Pct)}
           </div>
           <div className="text-xs text-[#5E5C56] mt-0.5">
-            {formatPct(data.totalProducts > 0 ? (data.productsFor80Pct / data.totalProducts) * 100 : 0, 1)} of catalog generates 80% revenue
+            {formatPct(data.totalProducts > 0 ? (data.productsFor80Pct / data.totalProducts) * 100 : 0, 1)} of products bring 80% of sales
           </div>
-        </div>
-        <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">SKUs for 90% of Sales</div>
+          <div className="text-[11px] font-medium text-[#0F766E] mt-2">
+            Click to view full list
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => toggleTier('90')}
+          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
+            selectedTier === '90'
+              ? 'border-[#1C1C1A] ring-2 ring-[#1C1C1A]/10'
+              : 'border-[#DDD9CE] hover:border-[#1C1C1A]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs text-[#5E5C56]">Products for 90% of Sales</div>
+            <ChevronRight className="w-3.5 h-3.5 text-[#5E5C56]" />
+          </div>
           <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
             {formatNumber(data.productsFor90Pct)}
           </div>
           <div className="text-xs text-[#5E5C56] mt-0.5">
-            Remaining {formatNumber(Math.max(0, data.totalProducts - data.productsFor90Pct))} long-tail SKUs hold 10%
+            Covers 90% of total sales in this scope
           </div>
-        </div>
-        <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-          <div className="text-xs text-[#5E5C56]">Concentration Index (HHI)</div>
+          <div className="text-[11px] font-medium text-[#0F766E] mt-2">
+            Click to view full list
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => toggleTier('tail')}
+          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
+            selectedTier === 'tail'
+              ? 'border-[#1C1C1A] ring-2 ring-[#1C1C1A]/10'
+              : 'border-[#DDD9CE] hover:border-[#1C1C1A]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs text-[#5E5C56]">Remaining Products (Last 10%)</div>
+            <ChevronRight className="w-3.5 h-3.5 text-[#5E5C56]" />
+          </div>
           <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
-            {formatNumber(data.hhiIndex, 0)}
+            {formatNumber(tailCount)}
           </div>
-          <div className="text-xs text-[#0F766E] font-medium mt-0.5">{data.hhiLabel}</div>
-        </div>
+          <div className="text-xs text-[#0F766E] font-medium mt-0.5">
+            Spread: {data.hhiLabel}
+          </div>
+          <div className="text-[11px] font-medium text-[#0F766E] mt-2">
+            Click to view full list
+          </div>
+        </button>
       </div>
+
+      {/* Expandable Complete List for Clicked Section */}
+      {selectedTier && (
+        <div className="bg-white border border-[#1C1C1A] rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-[#1C1C1A]">
+                {tierTitles[selectedTier].title}
+              </h3>
+              <p className="text-xs text-[#5E5C56]">{tierTitles[selectedTier].subtitle}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#5E5C56] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={tierSearch}
+                  onChange={(e) => setTierSearch(e.target.value)}
+                  placeholder="Filter list..."
+                  className="pl-8 pr-3 py-1.5 text-xs bg-white border border-[#C6C1B5] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
+                />
+              </div>
+              <ExportXlsxButton
+                list="concentration-tier"
+                region={region}
+                store={store}
+                label="Download List (.xlsx)"
+                extraParams={{ tier: selectedTier }}
+              />
+              <button
+                type="button"
+                onClick={() => setSelectedTier(null)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#C6C1B5] bg-white text-[#5E5C56] hover:text-[#1C1C1A] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                Close
+              </button>
+            </div>
+          </div>
+
+          <div className="max-h-[460px] overflow-y-auto overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead className="sticky top-0 bg-[#FAF9F5] border-b border-[#DDD9CE] text-xs font-medium text-[#5E5C56]">
+                <tr>
+                  <th className="py-2.5 px-4 w-12">Rank</th>
+                  <th className="py-2.5 px-3">Product</th>
+                  <th className="py-2.5 px-3">Category / Sub-Category</th>
+                  <th className="py-2.5 px-3 text-right">No of Bills</th>
+                  <th className="py-2.5 px-3 text-right">Quantity</th>
+                  <th className="py-2.5 px-3 text-right">Value</th>
+                  <th className="py-2.5 px-3 text-right">Share</th>
+                  <th className="py-2.5 px-4 text-right">Running Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFECE5]">
+                {tierProducts.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-8 text-center text-xs text-[#5E5C56]">
+                      No products match your filter in this group.
+                    </td>
+                  </tr>
+                ) : (
+                  tierProducts.map((p) => (
+                    <tr key={p.productId} className="hover:bg-[#FAF9F5]">
+                      <td className="py-2.5 px-4 font-mono tabular-nums text-xs text-[#5E5C56]">
+                        #{p.rank}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="font-medium text-[#1C1C1A]">{p.name}</div>
+                        <div className="text-xs font-mono text-[#5E5C56]">
+                          {p.productId} · {p.brand}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-xs text-[#5E5C56]">
+                        {p.category} / {p.subCategory}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs">
+                        {formatNumber(p.orders)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs">
+                        {formatQuantity(p.quantity, p.unit)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium text-[#1C1C1A]">
+                        {formatCurrency(p.revenue, currencySymbol)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs">
+                        {formatPct(p.revenueSharePct, 2)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
+                        {formatPct(p.cumulativeRevenuePct, 1)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Top 10 / 20 / 30 / 50 / 100 Dependency Strip */}
       <div className="bg-white border border-[#DDD9CE] rounded-xl p-5">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-[#1C1C1A]">
-              Top-N Product Sales Dependency
+              Sales Share of Your Top Products
             </h3>
             <p className="text-xs text-[#5E5C56] mt-0.5">
-              Cumulative share of total sales concentrated in the highest-grossing product cohorts
+              How much of your total sales come from the top 10, 20, 30, 50, and 100 products
             </p>
           </div>
           <ExportXlsxButton
@@ -434,15 +689,15 @@ export function ProductConcentrationModule({
         </div>
       </div>
 
-      {/* Pareto Curve + Category Concentration */}
+      {/* Curve + Category Concentration */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 bg-white border border-[#DDD9CE] rounded-xl p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
               <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                Cumulative Pareto Concentration Curve
+                How Sales Build Up Across Top Products
               </h3>
-              <span className="text-xs text-[#5E5C56]">80% threshold marked</span>
+              <span className="text-xs text-[#5E5C56]">80% sales line marked</span>
             </div>
             <ExportXlsxButton
               list="concentration-pareto"
@@ -459,7 +714,13 @@ export function ProductConcentrationModule({
                   dataKey="rank"
                   tick={{ fontSize: 11, fill: '#5E5C56' }}
                   stroke="#DDD9CE"
-                  label={{ value: 'Top N Ranked Products', position: 'insideBottom', offset: -2, fontSize: 11, fill: '#5E5C56' }}
+                  label={{
+                    value: 'Top Products Count',
+                    position: 'insideBottom',
+                    offset: -2,
+                    fontSize: 11,
+                    fill: '#5E5C56',
+                  }}
                 />
                 <YAxis
                   domain={[0, 100]}
@@ -472,7 +733,7 @@ export function ProductConcentrationModule({
                 <Tooltip
                   formatter={(value: unknown, name: unknown) => [
                     formatPct(Number(value), 2),
-                    String(name) === 'cumulativeRevenuePct' ? 'Cumulative Sales %' : 'Cumulative Qty %',
+                    String(name) === 'cumulativeRevenuePct' ? 'Total Sales %' : 'Total Qty %',
                   ]}
                   labelFormatter={(rank) => `Top ${rank} Products`}
                   contentStyle={{
@@ -506,7 +767,7 @@ export function ProductConcentrationModule({
         <div className="lg:col-span-5 bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
           <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-[#1C1C1A]">
-              Concentration Within Each Category
+              Top Seller Share Within Each Category
             </h3>
             <ExportXlsxButton
               list="concentration-categories"
@@ -520,7 +781,7 @@ export function ProductConcentrationModule({
               <thead>
                 <tr className="border-b border-[#DDD9CE] text-xs font-medium text-[#5E5C56] bg-[#FAF9F5]">
                   <th className="py-2.5 px-4">Category</th>
-                  <th className="py-2.5 px-3 text-right">SKUs</th>
+                  <th className="py-2.5 px-3 text-right">Products</th>
                   <th className="py-2.5 px-3 text-right">Top 5 %</th>
                   <th className="py-2.5 px-4 text-right">Top 10 %</th>
                 </tr>

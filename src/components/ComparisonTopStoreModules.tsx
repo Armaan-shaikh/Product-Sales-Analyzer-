@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -25,26 +25,43 @@ import {
   formatQuantity,
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
+import { SearchableSelect } from './SearchableSelect.tsx';
 
 interface ComparisonModuleProps {
+  overview: WorkspaceOverview;
   region: string;
   store: string;
   currencySymbol: string;
 }
 
 export function ProductComparisonModule({
+  overview,
   region,
   store,
   currencySymbol,
 }: ComparisonModuleProps) {
   const [mode, setMode] = useState<'products' | 'locations'>('products');
   const [locationDimension, setLocationDimension] = useState<'region' | 'store'>('region');
+  const [locationRegion, setLocationRegion] = useState<string>(region);
   const [catalog, setCatalog] = useState<ProductListItem[]>([]);
   const [selectedNames, setSelectedNames] = useState<Record<string, { name: string; unit: string }>>({});
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [pickerSearch, setPickerSearch] = useState('');
   const [data, setData] = useState<ProductComparisonResponse | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // Sync location region with global region when user changes global scope
+  useEffect(() => {
+    setLocationRegion(region);
+  }, [region]);
+
+  const locationRegionOptions = useMemo(
+    () => [
+      { value: 'ALL', label: 'All Regions' },
+      ...overview.regions.map((r) => ({ value: r, label: r })),
+    ],
+    [overview.regions],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -75,13 +92,20 @@ export function ProductComparisonModule({
     };
   }, [region, store, pickerSearch]);
 
+  // When comparing across locations: if a specific region is chosen (either globally or in the local dropdown), show all stores in that region
+  const effectiveRegion = mode === 'locations' ? locationRegion : region;
+  const effectiveStore =
+    mode === 'locations' && locationRegion !== region ? 'ALL' : store;
+  const effectiveDimension =
+    mode === 'locations' && locationRegion !== 'ALL' ? 'store' : locationDimension;
+
   useEffect(() => {
     if (selectedIds.length === 0) return;
     let cancelled = false;
     setLoading(true);
-    const qs = buildScopeQuery(region, store, {
+    const qs = buildScopeQuery(effectiveRegion, effectiveStore, {
       mode,
-      locationDimension,
+      locationDimension: effectiveDimension,
       productIds: (mode === 'locations' ? selectedIds.slice(0, 1) : selectedIds).join(','),
     });
     apiJson<ProductComparisonResponse>(`/api/analytics/comparison${qs}`)
@@ -94,7 +118,7 @@ export function ProductComparisonModule({
     return () => {
       cancelled = true;
     };
-  }, [region, store, mode, locationDimension, selectedIds]);
+  }, [effectiveRegion, effectiveStore, mode, effectiveDimension, selectedIds]);
 
   const toggleProduct = (productId: string) => {
     if (mode === 'locations') {
@@ -139,25 +163,52 @@ export function ProductComparisonModule({
           </div>
 
           {mode === 'locations' && (
-            <div className="flex items-center gap-1 p-1 bg-[#F6F5F0] border border-[#DDD9CE] rounded-lg">
-              <button
-                type="button"
-                onClick={() => setLocationDimension('region')}
-                className={`px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
-                  locationDimension === 'region' ? 'bg-[#1C1C1A] text-white' : 'text-[#5E5C56]'
-                }`}
-              >
-                Across Regions
-              </button>
-              <button
-                type="button"
-                onClick={() => setLocationDimension('store')}
-                className={`px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
-                  locationDimension === 'store' ? 'bg-[#1C1C1A] text-white' : 'text-[#5E5C56]'
-                }`}
-              >
-                Across Stores
-              </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-[#5E5C56]">Region</span>
+                <SearchableSelect
+                  ariaLabel="Filter region for store comparison"
+                  value={locationRegion}
+                  onChange={(nextReg) => {
+                    setLocationRegion(nextReg);
+                    if (nextReg !== 'ALL') {
+                      setLocationDimension('store');
+                    }
+                  }}
+                  options={locationRegionOptions}
+                  searchPlaceholder="Search region..."
+                  variant="compact"
+                  className="min-w-[165px]"
+                />
+              </div>
+
+              <div className="flex items-center gap-1 p-1 bg-[#F6F5F0] border border-[#DDD9CE] rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocationRegion('ALL');
+                    setLocationDimension('region');
+                  }}
+                  className={`px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
+                    effectiveDimension === 'region'
+                      ? 'bg-[#1C1C1A] text-white'
+                      : 'text-[#5E5C56]'
+                  }`}
+                >
+                  Across Regions
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLocationDimension('store')}
+                  className={`px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
+                    effectiveDimension === 'store'
+                      ? 'bg-[#1C1C1A] text-white'
+                      : 'text-[#5E5C56]'
+                  }`}
+                >
+                  Across Stores
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -165,7 +216,7 @@ export function ProductComparisonModule({
         {/* Selected Product Controls */}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-[#5E5C56] mr-1">
-            {mode === 'products' ? 'Selected (max 6):' : 'Target product:'}
+            {mode === 'products' ? 'Selected (max 6):' : 'Chosen product:'}
           </span>
           {(mode === 'locations' ? selectedIds.slice(0, 1) : selectedIds).map((id) => {
             const p = catalog.find((c) => c.productId === id) || selectedNames[id];
@@ -192,7 +243,7 @@ export function ProductComparisonModule({
               type="text"
               value={pickerSearch}
               onChange={(e) => setPickerSearch(e.target.value)}
-              placeholder="Find products to add or switch comparison..."
+              placeholder="Search products to add or compare..."
               className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#FAF9F5] border border-[#DDD9CE] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
             />
           </div>
@@ -224,7 +275,7 @@ export function ProductComparisonModule({
         <div className="p-4 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] text-sm text-[#92400E] flex items-start gap-2.5">
           <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
           <div>
-            <span className="font-semibold">Unit &amp; Size Normalization Notice: </span>
+            <span className="font-semibold">Different Units Notice: </span>
             {data.unitWarning}
           </div>
         </div>
@@ -237,7 +288,7 @@ export function ProductComparisonModule({
         <>
           <div className="bg-white border border-[#DDD9CE] rounded-xl p-5">
             <h3 className="text-sm font-semibold text-[#1C1C1A] mb-4">
-              Revenue Comparison Across Selected Products
+              Sales Comparison Across Selected Products
             </h3>
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
@@ -258,7 +309,7 @@ export function ProductComparisonModule({
                   <Tooltip
                     formatter={(val: unknown) => [
                       formatCurrencyExact(Number(val), currencySymbol),
-                      'Gross Sales',
+                      'Sales Value',
                     ]}
                     contentStyle={{
                       backgroundColor: '#FFFFFF',
@@ -276,7 +327,7 @@ export function ProductComparisonModule({
           <div className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                Side-by-Side Assessment Matrix (Unit &amp; Size Adjusted)
+                Side-by-Side Comparison Table
               </h3>
               <ExportXlsxButton
                 list="comparison-products"
@@ -292,13 +343,13 @@ export function ProductComparisonModule({
                   <tr className="border-b border-[#DDD9CE] bg-[#FAF9F5] text-xs font-medium text-[#5E5C56]">
                     <th className="py-2.5 px-4">Product</th>
                     <th className="py-2.5 px-3">Unit / Size</th>
-                    <th className="py-2.5 px-3 text-right">Sales</th>
+                    <th className="py-2.5 px-3 text-right">Value</th>
                     <th className="py-2.5 px-3 text-right">Quantity</th>
-                    <th className="py-2.5 px-3 text-right">Realized / Unit</th>
-                    <th className="py-2.5 px-3 text-right">Order Reach</th>
+                    <th className="py-2.5 px-3 text-right">Avg Price / Unit</th>
+                    <th className="py-2.5 px-3 text-right">% of Bills</th>
                     <th className="py-2.5 px-3 text-right">Discount %</th>
                     <th className="py-2.5 px-3 text-right">Void %</th>
-                    <th className="py-2.5 px-4 text-right">Rev / Store</th>
+                    <th className="py-2.5 px-4 text-right">Sales / Store</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EFECE5]">
@@ -328,7 +379,7 @@ export function ProductComparisonModule({
                       <td className="py-3 px-3 text-right font-mono tabular-nums">
                         <div>{formatPct(p.orderReachPct, 1)}</div>
                         <div className="text-[11px] text-[#5E5C56]">
-                          {formatNumber(p.orders)} orders
+                          {formatNumber(p.orders)} bills
                         </div>
                       </td>
                       <td className="py-3 px-3 text-right font-mono tabular-nums">
@@ -353,7 +404,11 @@ export function ProductComparisonModule({
             <div>
               <h3 className="text-sm font-semibold text-[#1C1C1A]">
                 {data.products[0]?.name || 'Selected Product'} — Performance Across{' '}
-                {locationDimension === 'region' ? 'Regions' : 'Top 40 Stores'}
+                {effectiveDimension === 'region'
+                  ? 'All Regions'
+                  : locationRegion === 'ALL'
+                    ? `All Stores (${(data.locationBreakdown || []).length})`
+                    : `${locationRegion} Stores (${(data.locationBreakdown || []).length})`}
               </h3>
               <p className="text-xs text-[#5E5C56]">
                 Unit: {data.products[0]?.unit || '—'} · Avg MRP:{' '}
@@ -362,59 +417,67 @@ export function ProductComparisonModule({
             </div>
             <ExportXlsxButton
               list="comparison-locations"
-              region={region}
-              store={store}
+              region={effectiveRegion}
+              store={effectiveStore}
               label="Download List"
               extraParams={{
-                locationDimension,
+                locationDimension: effectiveDimension,
                 productIds: selectedIds.slice(0, 1).join(','),
               }}
             />
           </div>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
             <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-[#DDD9CE] bg-[#FAF9F5] text-xs font-medium text-[#5E5C56]">
+              <thead className="sticky top-0 bg-[#FAF9F5] border-b border-[#DDD9CE] text-xs font-medium text-[#5E5C56]">
+                <tr>
                   <th className="py-2.5 px-4">Location</th>
-                  <th className="py-2.5 px-3 text-right">Sales</th>
+                  <th className="py-2.5 px-3 text-right">Value</th>
                   <th className="py-2.5 px-3 text-right">Quantity</th>
-                  <th className="py-2.5 px-3 text-right">Orders</th>
-                  <th className="py-2.5 px-3 text-right">Order Reach</th>
+                  <th className="py-2.5 px-3 text-right">No of Bills</th>
+                  <th className="py-2.5 px-3 text-right">% of Bills</th>
                   <th className="py-2.5 px-3 text-right">Avg Unit Price</th>
                   <th className="py-2.5 px-3 text-right">Discount %</th>
                   <th className="py-2.5 px-4 text-right">Void %</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE5]">
-                {(data.locationBreakdown || []).map((loc) => (
-                  <tr key={`${loc.location}-${loc.subLabel}`} className="hover:bg-[#FAF9F5]">
-                    <td className="py-2.5 px-4">
-                      <div className="font-medium text-[#1C1C1A]">{loc.location}</div>
-                      <div className="text-xs text-[#5E5C56]">{loc.subLabel}</div>
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium">
-                      {formatCurrency(loc.revenue, currencySymbol)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                      {formatQuantity(loc.quantity, data.products[0]?.unit)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                      {formatNumber(loc.orders)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                      {formatPct(loc.orderReachPct, 1)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                      {formatCurrencyExact(loc.avgPricePerUnit, currencySymbol)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                      {formatPct(loc.discountRatePct, 2)}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                      {formatPct(loc.voidRatePct, 2)}
+                {(data.locationBreakdown || []).length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-8 text-center text-xs text-[#5E5C56]">
+                      No sales recorded for this product in the chosen region.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  (data.locationBreakdown || []).map((loc) => (
+                    <tr key={`${loc.location}-${loc.subLabel}`} className="hover:bg-[#FAF9F5]">
+                      <td className="py-2.5 px-4">
+                        <div className="font-medium text-[#1C1C1A]">{loc.location}</div>
+                        <div className="text-xs text-[#5E5C56]">{loc.subLabel}</div>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium">
+                        {formatCurrency(loc.revenue, currencySymbol)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {formatQuantity(loc.quantity, data.products[0]?.unit)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {formatNumber(loc.orders)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {formatPct(loc.orderReachPct, 1)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {formatCurrencyExact(loc.avgPricePerUnit, currencySymbol)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {formatPct(loc.discountRatePct, 2)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                        {formatPct(loc.voidRatePct, 2)}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -445,21 +508,89 @@ export function TopOfStoreModule({
   onScopeChange,
   onSelectProduct,
 }: TopOfStoreModuleProps) {
+  const [category, setCategory] = useState('ALL');
+  const [subCategory, setSubCategory] = useState('ALL');
   const [topN, setTopN] = useState(defaultTopN);
   const [bottomN, setBottomN] = useState(defaultBottomN);
   const [metric, setMetric] = useState<'revenue' | 'quantity' | 'orders'>('revenue');
   const [data, setData] = useState<TopOfStoreResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const visibleStores =
-    region === 'ALL'
-      ? overview.stores
-      : overview.stores.filter((s) => s.region === region);
+  const visibleStores = useMemo(
+    () => (region === 'ALL' ? overview.stores : overview.stores.filter((s) => s.region === region)),
+    [overview.stores, region],
+  );
+
+  const regionOptions = useMemo(
+    () => [
+      { value: 'ALL', label: 'All Regions' },
+      ...overview.regions.map((r) => ({ value: r, label: r })),
+    ],
+    [overview.regions],
+  );
+
+  const storeOptions = useMemo(
+    () => [
+      { value: 'ALL', label: `All Stores (${visibleStores.length})` },
+      ...visibleStores.map((st) => ({
+        value: st.storeKey,
+        label: st.storeName,
+        hint: st.storeCode,
+      })),
+    ],
+    [visibleStores],
+  );
+
+  const categoryOptions = useMemo(
+    () => [
+      { value: 'ALL', label: 'All Categories' },
+      ...overview.categories.map((c) => ({ value: c, label: c })),
+    ],
+    [overview.categories],
+  );
+
+  const availableSubCategories = useMemo(() => {
+    if (category === 'ALL') return overview.subCategories;
+    return overview.categorySubCategories?.[category] || overview.subCategories;
+  }, [category, overview.categorySubCategories, overview.subCategories]);
+
+  const subCategoryOptions = useMemo(
+    () => [
+      { value: 'ALL', label: 'All Sub-Categories' },
+      ...availableSubCategories.map((sc) => ({ value: sc, label: sc })),
+    ],
+    [availableSubCategories],
+  );
+
+  const topNOptions = useMemo(
+    () => [
+      { value: '20', label: 'Top 20' },
+      { value: '25', label: 'Top 25' },
+      { value: '30', label: 'Top 30' },
+      { value: '50', label: 'Top 50' },
+    ],
+    [],
+  );
+
+  const bottomNOptions = useMemo(
+    () => [
+      { value: '10', label: 'Bottom 10' },
+      { value: '15', label: 'Bottom 15' },
+      { value: '20', label: 'Bottom 20' },
+    ],
+    [],
+  );
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    const qs = buildScopeQuery(region, store, { topN, bottomN, metric });
+    const qs = buildScopeQuery(region, store, {
+      category,
+      subCategory,
+      topN,
+      bottomN,
+      metric,
+    });
     apiJson<TopOfStoreResponse>(`/api/analytics/top-of-store${qs}`)
       .then((res) => {
         if (!cancelled) setData(res);
@@ -470,82 +601,108 @@ export function TopOfStoreModule({
     return () => {
       cancelled = true;
     };
-  }, [region, store, topN, bottomN, metric]);
+  }, [region, store, category, subCategory, topN, bottomN, metric]);
 
   return (
     <div className="space-y-6">
-      {/* Store / Region & Top/Bottom Controls */}
+      {/* Store / Region / Category & Top/Bottom Controls */}
       <div className="bg-white border border-[#DDD9CE] rounded-xl p-4 flex flex-wrap items-end gap-4">
         <div>
           <label className="block text-xs text-[#5E5C56] mb-1">Region</label>
-          <select
+          <SearchableSelect
+            ariaLabel="Region"
             value={region}
-            onChange={(e) => onScopeChange(e.target.value, 'ALL')}
-            className="px-3 py-2 text-sm bg-[#FAF9F5] border border-[#DDD9CE] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
-          >
-            <option value="ALL">All Regions</option>
-            {overview.regions.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => onScopeChange(val, 'ALL')}
+            options={regionOptions}
+            searchPlaceholder="Search region..."
+            variant="compact"
+            className="min-w-[155px]"
+          />
         </div>
 
         <div>
-          <label className="block text-xs text-[#5E5C56] mb-1">Specific Store</label>
-          <select
+          <label className="block text-xs text-[#5E5C56] mb-1">Store</label>
+          <SearchableSelect
+            ariaLabel="Store"
             value={store}
-            onChange={(e) => onScopeChange(region, e.target.value)}
-            className="px-3 py-2 text-sm bg-[#FAF9F5] border border-[#DDD9CE] rounded-lg focus:outline-none focus:border-[#1C1C1A] max-w-[260px]"
-          >
-            <option value="ALL">All Stores in Scope ({visibleStores.length})</option>
-            {visibleStores.map((st) => (
-              <option key={st.storeKey} value={st.storeKey}>
-                {st.storeName} ({st.storeCode})
-              </option>
-            ))}
-          </select>
+            onChange={(val) => onScopeChange(region, val)}
+            options={storeOptions}
+            searchPlaceholder="Search store..."
+            variant="compact"
+            className="min-w-[200px] max-w-[260px]"
+          />
         </div>
 
         <div>
-          <label className="block text-xs text-[#5E5C56] mb-1">Top Products</label>
-          <select
-            value={topN}
-            onChange={(e) => setTopN(Number(e.target.value))}
-            className="px-3 py-2 text-sm font-mono bg-[#FAF9F5] border border-[#DDD9CE] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
-          >
-            <option value={20}>Top 20</option>
-            <option value={25}>Top 25</option>
-            <option value={30}>Top 30</option>
-            <option value={50}>Top 50</option>
-          </select>
+          <label className="block text-xs text-[#5E5C56] mb-1">Category</label>
+          <SearchableSelect
+            ariaLabel="Category"
+            value={category}
+            onChange={(val) => {
+              setCategory(val);
+              setSubCategory('ALL');
+            }}
+            options={categoryOptions}
+            searchPlaceholder="Search category..."
+            variant="compact"
+            className="min-w-[155px] max-w-[220px]"
+          />
         </div>
 
         <div>
-          <label className="block text-xs text-[#5E5C56] mb-1">Bottom Products</label>
-          <select
-            value={bottomN}
-            onChange={(e) => setBottomN(Number(e.target.value))}
-            className="px-3 py-2 text-sm font-mono bg-[#FAF9F5] border border-[#DDD9CE] rounded-lg focus:outline-none focus:border-[#1C1C1A]"
-          >
-            <option value={10}>Bottom 10</option>
-            <option value={15}>Bottom 15</option>
-            <option value={20}>Bottom 20</option>
-          </select>
+          <label className="block text-xs text-[#5E5C56] mb-1">Sub-Category</label>
+          <SearchableSelect
+            ariaLabel="Sub-Category"
+            value={subCategory}
+            onChange={setSubCategory}
+            options={subCategoryOptions}
+            searchPlaceholder="Search sub-category..."
+            variant="compact"
+            className="min-w-[165px] max-w-[220px]"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs text-[#5E5C56] mb-1">Top Count</label>
+          <SearchableSelect
+            ariaLabel="Top Products"
+            value={String(topN)}
+            onChange={(val) => setTopN(Number(val))}
+            options={topNOptions}
+            variant="compact"
+            className="w-[110px] font-mono"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs text-[#5E5C56] mb-1">Bottom Count</label>
+          <SearchableSelect
+            ariaLabel="Bottom Products"
+            value={String(bottomN)}
+            onChange={(val) => setBottomN(Number(val))}
+            options={bottomNOptions}
+            variant="compact"
+            className="w-[125px] font-mono"
+          />
         </div>
 
         <div className="ml-auto flex items-center gap-1 p-1 bg-[#F6F5F0] border border-[#DDD9CE] rounded-lg">
-          {(['revenue', 'quantity', 'orders'] as const).map((m) => (
+          {(
+            [
+              { id: 'revenue', label: 'Value' },
+              { id: 'quantity', label: 'Quantity' },
+              { id: 'orders', label: 'No of Bills' },
+            ] as const
+          ).map((m) => (
             <button
-              key={m}
+              key={m.id}
               type="button"
-              onClick={() => setMetric(m)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md capitalize whitespace-nowrap shrink-0 cursor-pointer ${
-                metric === m ? 'bg-[#1C1C1A] text-white' : 'text-[#5E5C56]'
+              onClick={() => setMetric(m.id)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
+                metric === m.id ? 'bg-[#1C1C1A] text-white' : 'text-[#5E5C56]'
               }`}
             >
-              {m === 'revenue' ? 'Sales' : m}
+              {m.label}
             </button>
           ))}
         </div>
@@ -566,7 +723,7 @@ export function TopOfStoreModule({
                   Top {data.topProducts.length} Products — {data.scopeLabel}
                 </h3>
                 <p className="text-xs text-[#5E5C56]">
-                  Highest performing SKUs out of {formatNumber(data.totalProductsInScope)} active items
+                  Best selling products out of {formatNumber(data.totalProductsInScope)} active products
                 </p>
               </div>
               <ExportXlsxButton
@@ -574,7 +731,7 @@ export function TopOfStoreModule({
                 region={region}
                 store={store}
                 label={`Download Top ${data.topProducts.length}`}
-                extraParams={{ topN, bottomN, metric }}
+                extraParams={{ category, subCategory, topN, bottomN, metric }}
               />
             </div>
             <div className="max-h-[600px] overflow-y-auto">
@@ -583,36 +740,44 @@ export function TopOfStoreModule({
                   <tr>
                     <th className="py-2.5 px-4 w-10">#</th>
                     <th className="py-2.5 px-3">Product</th>
-                    <th className="py-2.5 px-3 text-right">Sales</th>
+                    <th className="py-2.5 px-3 text-right">Value</th>
                     <th className="py-2.5 px-3 text-right">Qty</th>
-                    <th className="py-2.5 px-4 text-right">Orders</th>
+                    <th className="py-2.5 px-4 text-right">No of Bills</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EFECE5]">
-                  {data.topProducts.map((p, i) => (
-                    <tr
-                      key={p.productId}
-                      onClick={() => onSelectProduct(p.productId)}
-                      className="hover:bg-[#FAF9F5] cursor-pointer"
-                    >
-                      <td className="py-2.5 px-4 font-mono text-xs text-[#5E5C56]">{i + 1}</td>
-                      <td className="py-2.5 px-3">
-                        <div className="font-medium text-[#1C1C1A]">{p.name}</div>
-                        <div className="text-xs text-[#5E5C56]">
-                          {p.category} · {p.subCategory}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium">
-                        {formatCurrency(p.totalRevenue, currencySymbol)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs">
-                        {formatQuantity(p.totalQuantity, p.unit)}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
-                        {formatNumber(p.orderCount)}
+                  {data.topProducts.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-xs text-[#5E5C56]">
+                        No products found for these filters.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    data.topProducts.map((p, i) => (
+                      <tr
+                        key={p.productId}
+                        onClick={() => onSelectProduct(p.productId)}
+                        className="hover:bg-[#FAF9F5] cursor-pointer"
+                      >
+                        <td className="py-2.5 px-4 font-mono text-xs text-[#5E5C56]">{i + 1}</td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-medium text-[#1C1C1A]">{p.name}</div>
+                          <div className="text-xs text-[#5E5C56]">
+                            {p.category} · {p.subCategory}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium">
+                          {formatCurrency(p.totalRevenue, currencySymbol)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs">
+                          {formatQuantity(p.totalQuantity, p.unit)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
+                          {formatNumber(p.orderCount)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -626,7 +791,7 @@ export function TopOfStoreModule({
                   Bottom {data.bottomProducts.length} Products
                 </h3>
                 <p className="text-xs text-[#5E5C56]">
-                  Slowest-moving active SKUs in this store / region
+                  Slowest-selling products in this store or region
                 </p>
               </div>
               <ExportXlsxButton
@@ -634,7 +799,7 @@ export function TopOfStoreModule({
                 region={region}
                 store={store}
                 label={`Download Bottom ${data.bottomProducts.length}`}
-                extraParams={{ topN, bottomN, metric }}
+                extraParams={{ category, subCategory, topN, bottomN, metric }}
               />
             </div>
             <div className="max-h-[600px] overflow-y-auto">
@@ -642,35 +807,43 @@ export function TopOfStoreModule({
                 <thead className="sticky top-0 bg-[#FAF9F5] border-b border-[#DDD9CE] text-xs font-medium text-[#5E5C56]">
                   <tr>
                     <th className="py-2.5 px-3">Product</th>
-                    <th className="py-2.5 px-3 text-right">Sales</th>
+                    <th className="py-2.5 px-3 text-right">Value</th>
                     <th className="py-2.5 px-3 text-right">Qty</th>
-                    <th className="py-2.5 px-4 text-right">Orders</th>
+                    <th className="py-2.5 px-4 text-right">No of Bills</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EFECE5]">
-                  {data.bottomProducts.map((p) => (
-                    <tr
-                      key={p.productId}
-                      onClick={() => onSelectProduct(p.productId)}
-                      className="hover:bg-[#FAF9F5] cursor-pointer"
-                    >
-                      <td className="py-2.5 px-3">
-                        <div className="font-medium text-[#1C1C1A]">{p.name}</div>
-                        <div className="text-xs text-[#5E5C56]">
-                          {p.category} · {p.subCategory}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                        {formatCurrency(p.totalRevenue, currencySymbol)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs">
-                        {formatQuantity(p.totalQuantity, p.unit)}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
-                        {formatNumber(p.orderCount)}
+                  {data.bottomProducts.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-8 text-center text-xs text-[#5E5C56]">
+                        No products found for these filters.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    data.bottomProducts.map((p) => (
+                      <tr
+                        key={p.productId}
+                        onClick={() => onSelectProduct(p.productId)}
+                        className="hover:bg-[#FAF9F5] cursor-pointer"
+                      >
+                        <td className="py-2.5 px-3">
+                          <div className="font-medium text-[#1C1C1A]">{p.name}</div>
+                          <div className="text-xs text-[#5E5C56]">
+                            {p.category} · {p.subCategory}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                          {formatCurrency(p.totalRevenue, currencySymbol)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs">
+                          {formatQuantity(p.totalQuantity, p.unit)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
+                          {formatNumber(p.orderCount)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>

@@ -171,73 +171,73 @@ export const ISSUE_CATALOG: Record<
   { label: string; description: string; severity: DataIssueSeverity }
 > = {
   MISSING_PRODUCT_ID: {
-    label: 'Missing Product ID',
-    description: 'Rows where Product ID / SKU code is empty or blank.',
+    label: 'Missing Product Code',
+    description: 'Rows where the product ID is blank.',
     severity: 'critical',
   },
   MISSING_PRODUCT_NAME: {
     label: 'Missing Product Name',
-    description: 'Rows missing a readable product name.',
+    description: 'Rows where the product name is missing.',
     severity: 'critical',
   },
   MISSING_BARCODE: {
     label: 'Missing Barcode',
-    description: 'Product lines with no barcode recorded.',
+    description: 'Items that have no barcode saved.',
     severity: 'warning',
   },
   SCIENTIFIC_BARCODE: {
-    label: 'Scientific Notation Barcode',
-    description: 'Barcodes corrupted by spreadsheet formatting (e.g. 8.30611E+12).',
+    label: 'Broken Excel Barcode',
+    description: 'Barcodes turned into scientific numbers by Excel (like 8.30611E+12).',
     severity: 'warning',
   },
   MULTI_BARCODE: {
-    label: 'Multiple Barcodes in Cell',
-    description: 'Cells containing comma-separated barcode lists instead of a single canonical code.',
+    label: 'Multiple Barcodes Together',
+    description: 'Cells with more than one barcode separated by commas.',
     severity: 'info',
   },
   MISSING_CATEGORY: {
-    label: 'Missing Category / Sub-Category',
-    description: 'Product lines missing category or sub-category taxonomy.',
+    label: 'Missing Category or Sub-Category',
+    description: 'Items that do not have a category or sub-category.',
     severity: 'warning',
   },
   MISSING_UNIT_OR_SIZE: {
-    label: 'Missing Unit of Measure',
-    description: 'Rows missing Order Unit (Kilogram, Piece, etc.) needed for unit-normalized comparisons.',
+    label: 'Missing Unit (Kg / Piece)',
+    description: 'Rows missing whether the item is sold by Kg, Piece, Gram, etc.',
     severity: 'warning',
   },
   INVALID_QUANTITY: {
     label: 'Zero or Negative Quantity',
-    description: 'Order lines with quantity <= 0 that are not marked as voids.',
+    description: 'Sales lines with 0 or minus quantity that are not marked as cancelled.',
     severity: 'critical',
   },
   INVALID_PRICE: {
-    label: 'Missing or Invalid Price / MRP',
-    description: 'Rows with MRP <= 0, negative Gross Sale, or Gross Sale exceeding MRP × Quantity by >5%.',
+    label: 'Wrong Price or MRP',
+    description: 'Rows with missing MRP, minus sale amount, or sale higher than MRP.',
     severity: 'critical',
   },
   UNUSUAL_VOID: {
-    label: 'Voided Order Line',
-    description: 'Lines containing non-zero void flags, void quantities, or void amounts.',
+    label: 'Cancelled / Returned Line',
+    description: 'Bill lines marked as cancelled or returned.',
     severity: 'info',
   },
   EXCESSIVE_DISCOUNT: {
-    label: 'Unusually High Discount',
-    description: 'Lines where Discount Total Value exceeds the configured outlier threshold percentage or exceeds Gross Sale.',
+    label: 'Very High Discount',
+    description: 'Bill lines with discount above your set limit or higher than the sale.',
     severity: 'warning',
   },
   NEGATIVE_DISCOUNT: {
-    label: 'Negative Discount Value',
-    description: 'Order lines where Discount Total Value is negative.',
+    label: 'Minus Discount Value',
+    description: 'Bill lines where the discount amount is negative.',
     severity: 'critical',
   },
   BUNDLE_MISMATCH: {
-    label: 'Incomplete Bundle Metadata',
-    description: 'Rows where Bundle ID is set (>0) without a Bundle Name, or Bundle Name is set while Bundle ID is -1/empty.',
+    label: 'Incomplete Combo / Pack Info',
+    description: 'Rows with a pack ID but no pack name, or a pack name without an ID.',
     severity: 'info',
   },
   INCONSISTENT_METADATA: {
-    label: 'Inconsistent Product Attributes',
-    description: 'Same Product ID appearing with conflicting names, categories, units, or large MRP swings.',
+    label: 'Conflicting Product Info',
+    description: 'Same product ID listed with different names, categories, units, or prices.',
     severity: 'warning',
   },
 };
@@ -334,6 +334,8 @@ class AnalyticsStore {
         brands: [],
         units: [],
         dateRange: null,
+        observedDays: 0,
+        categorySubCategories: {},
         totals: {
           rows: 0,
           orders: 0,
@@ -383,6 +385,9 @@ class AnalyticsStore {
     let totalVoidAmount = 0;
     let totalVoidCount = 0;
     let totalBundleRevenue = 0;
+
+    const catSubSet = new Map<string, Set<string>>();
+    const observedDates = new Set<string>();
 
     for (const slice of this.slices.values()) {
       for (const st of slice.stores.values()) {
@@ -435,7 +440,17 @@ class AnalyticsStore {
       }
 
       for (const p of slice.products.values()) {
-        if (p.category) categoriesSet.add(p.category);
+        if (p.category) {
+          categoriesSet.add(p.category);
+          if (p.subCategory) {
+            let subs = catSubSet.get(p.category);
+            if (!subs) {
+              subs = new Set();
+              catSubSet.set(p.category, subs);
+            }
+            subs.add(p.subCategory);
+          }
+        }
         if (p.subCategory) subCategoriesSet.add(p.subCategory);
         if (p.brand) brandsSet.add(p.brand);
         if (p.unit) unitsSet.add(p.unit);
@@ -457,6 +472,7 @@ class AnalyticsStore {
 
       for (const d of slice.dailyStoreStats.values()) {
         if (!matchesScope(d.region, d.storeKey, filter)) continue;
+        observedDates.add(d.date);
         if (!minDate || d.date < minDate) minDate = d.date;
         if (!maxDate || d.date > maxDate) maxDate = d.date;
       }
@@ -467,6 +483,11 @@ class AnalyticsStore {
         ? a.storeName.localeCompare(b.storeName)
         : a.region.localeCompare(b.region),
     );
+
+    const categorySubCategories: Record<string, string[]> = {};
+    for (const [cat, subs] of catSubSet.entries()) {
+      categorySubCategories[cat] = Array.from(subs).sort();
+    }
 
     const regionSummaries = Array.from(regionAgg.entries())
       .map(([region, r]) => ({
@@ -491,6 +512,8 @@ class AnalyticsStore {
       brands: Array.from(brandsSet).sort(),
       units: Array.from(unitsSet).sort(),
       dateRange: minDate ? { min: minDate, max: maxDate } : null,
+      observedDays: observedDates.size,
+      categorySubCategories,
       totals: {
         rows: totalRows,
         orders: totalOrders,
@@ -914,10 +937,11 @@ class AnalyticsStore {
 
   getContribution(
     filter: ScopeFilter = {},
-    options?: { productLimit?: number; sortBy?: 'revenue' | 'quantity' },
+    options?: { productLimit?: number; sortBy?: 'revenue' | 'quantity' | 'orders' },
   ): ContributionResponse {
     const { items, totalRevenue, totalQuantity, totalOrders } = this.getMergedProducts(filter);
-    const sortBy = options?.sortBy === 'quantity' ? 'quantity' : 'revenue';
+    const sortBy =
+      options?.sortBy === 'quantity' || options?.sortBy === 'orders' ? options.sortBy : 'revenue';
     const productLimit = Math.min(Math.max(options?.productLimit || 150, 10), 20000);
 
     const catMap = new Map<
@@ -950,6 +974,9 @@ class AnalyticsStore {
       subMap.set(subKey, sub);
     }
 
+    const totalProductOrders = items.reduce((acc, p) => acc + p.orderCount, 0);
+    const billsDenominator = totalProductOrders > 0 ? totalProductOrders : totalOrders;
+
     const byCategory = Array.from(catMap.entries())
       .map(([name, c]) => ({
         name,
@@ -959,8 +986,13 @@ class AnalyticsStore {
         productCount: c.products,
         revenueSharePct: totalRevenue > 0 ? (c.revenue / totalRevenue) * 100 : 0,
         quantitySharePct: totalQuantity > 0 ? (c.quantity / totalQuantity) * 100 : 0,
+        ordersSharePct: billsDenominator > 0 ? (c.orders / billsDenominator) * 100 : 0,
       }))
-      .sort((a, b) => (sortBy === 'quantity' ? b.quantity - a.quantity : b.revenue - a.revenue));
+      .sort((a, b) => {
+        if (sortBy === 'quantity') return b.quantity - a.quantity;
+        if (sortBy === 'orders') return b.orders - a.orders;
+        return b.revenue - a.revenue;
+      });
 
     const bySubCategory = Array.from(subMap.entries())
       .map(([key, s]) => ({
@@ -971,20 +1003,28 @@ class AnalyticsStore {
         orders: s.orders,
         revenueSharePct: totalRevenue > 0 ? (s.revenue / totalRevenue) * 100 : 0,
         quantitySharePct: totalQuantity > 0 ? (s.quantity / totalQuantity) * 100 : 0,
+        ordersSharePct: billsDenominator > 0 ? (s.orders / billsDenominator) * 100 : 0,
       }))
-      .sort((a, b) => (sortBy === 'quantity' ? b.quantity - a.quantity : b.revenue - a.revenue))
+      .sort((a, b) => {
+        if (sortBy === 'quantity') return b.quantity - a.quantity;
+        if (sortBy === 'orders') return b.orders - a.orders;
+        return b.revenue - a.revenue;
+      })
       .slice(0, options?.productLimit ? 500 : 40);
 
     const sortedItems =
       sortBy === 'quantity'
         ? [...items].sort((a, b) => b.totalQuantity - a.totalQuantity)
-        : items;
+        : sortBy === 'orders'
+          ? [...items].sort((a, b) => b.orderCount - a.orderCount)
+          : items;
 
     let cumulative = 0;
     const byProduct = sortedItems.slice(0, productLimit).map((p) => {
       const revShare = totalRevenue > 0 ? (p.totalRevenue / totalRevenue) * 100 : 0;
       const qtyShare = totalQuantity > 0 ? (p.totalQuantity / totalQuantity) * 100 : 0;
-      cumulative += sortBy === 'quantity' ? qtyShare : revShare;
+      const ordShare = billsDenominator > 0 ? (p.orderCount / billsDenominator) * 100 : 0;
+      cumulative += sortBy === 'quantity' ? qtyShare : sortBy === 'orders' ? ordShare : revShare;
       return {
         productId: p.productId,
         name: p.name,
@@ -996,6 +1036,7 @@ class AnalyticsStore {
         orders: p.orderCount,
         revenueSharePct: revShare,
         quantitySharePct: qtyShare,
+        ordersSharePct: ordShare,
         cumulativeRevenuePct: Math.min(100, cumulative),
       };
     });
@@ -1005,7 +1046,7 @@ class AnalyticsStore {
         ? `Store: ${filter.store.split('||').slice(1).join(' ')}`
         : filter.region && filter.region !== 'ALL'
           ? `Region: ${filter.region}`
-          : 'All Loaded Regions';
+          : 'All Regions';
 
     return {
       totalRevenue,
@@ -1034,6 +1075,7 @@ class AnalyticsStore {
     bucketSizes.forEach((b) => bucketAcc.set(b, { rev: 0, qty: 0 }));
 
     const curvePoints: ConcentrationResponse['paretoCurve'] = [];
+    const rankedProducts: ConcentrationResponse['rankedProducts'] = [];
     const stride = Math.max(1, Math.floor(totalProducts / 60));
 
     items.forEach((item, idx) => {
@@ -1057,6 +1099,21 @@ class AnalyticsStore {
           acc.qty += item.totalQuantity;
         }
       }
+
+      rankedProducts.push({
+        rank,
+        productId: item.productId,
+        name: item.name,
+        category: item.category,
+        subCategory: item.subCategory,
+        brand: item.brand,
+        unit: item.unit,
+        orders: item.orderCount,
+        quantity: item.totalQuantity,
+        revenue: item.totalRevenue,
+        revenueSharePct: share * 100,
+        cumulativeRevenuePct: Math.min(100, cumRevPct),
+      });
 
       if (rank <= 20 || rank % stride === 0 || rank === totalProducts) {
         curvePoints.push({
@@ -1124,6 +1181,7 @@ class AnalyticsStore {
       topBuckets,
       paretoCurve: curvePoints,
       categoryConcentration,
+      rankedProducts,
     };
   }
 
@@ -1173,7 +1231,7 @@ class AnalyticsStore {
     const distinctUnits = new Set(products.map((p) => p.unit.toLowerCase()));
     const unitWarning =
       distinctUnits.size > 1
-        ? `Selected products use mixed units (${Array.from(distinctUnits).join(', ')}). Compare normalized Price per Unit, Revenue, Order Reach %, and Discount Rate % rather than raw Quantity.`
+        ? `These products use different units (${Array.from(distinctUnits).join(', ')}). Compare Price per Unit, Sales Value, % of Bills, and Discount % instead of raw Quantity.`
         : null;
 
     let locationBreakdown: ProductComparisonResponse['locationBreakdown'];
@@ -1256,8 +1314,7 @@ class AnalyticsStore {
             voidRatePct: v.revenue + v.voidAmount > 0 ? (v.voidAmount / (v.revenue + v.voidAmount)) * 100 : 0,
           };
         })
-        .sort((a, b) => b.revenue - a.revenue)
-        .slice(0, 40);
+        .sort((a, b) => b.revenue - a.revenue);
     }
 
     return {
@@ -1271,17 +1328,29 @@ class AnalyticsStore {
   getTopOfStore(params: {
     region?: string;
     store?: string;
+    category?: string;
+    subCategory?: string;
     topN?: number;
     bottomN?: number;
     metric?: 'revenue' | 'quantity' | 'orders';
   }): TopOfStoreResponse {
     const filter: ScopeFilter = { region: params.region, store: params.store };
-    const { items, totalRevenue } = this.getMergedProducts(filter);
+    const { items } = this.getMergedProducts(filter);
+    const filtered = items.filter((p) => {
+      if (params.category && params.category !== 'ALL' && p.category !== params.category) {
+        return false;
+      }
+      if (params.subCategory && params.subCategory !== 'ALL' && p.subCategory !== params.subCategory) {
+        return false;
+      }
+      return true;
+    });
+    const filteredRevenue = filtered.reduce((acc, p) => acc + p.totalRevenue, 0);
     const metric = params.metric || 'revenue';
     const topN = Math.min(Math.max(params.topN || 25, 10), 50);
     const bottomN = Math.min(Math.max(params.bottomN || 15, 5), 25);
 
-    const sorted = [...items].sort((a, b) => {
+    const sorted = [...filtered].sort((a, b) => {
       if (metric === 'quantity') return b.totalQuantity - a.totalQuantity;
       if (metric === 'orders') return b.orderCount - a.orderCount;
       return b.totalRevenue - a.totalRevenue;
@@ -1296,12 +1365,12 @@ class AnalyticsStore {
         ? `Store: ${filter.store.split('||').slice(1).join(' ')}`
         : filter.region && filter.region !== 'ALL'
           ? `Region: ${filter.region}`
-          : 'All Loaded Regions';
+          : 'All Regions';
 
     return {
       scopeLabel,
-      totalProductsInScope: items.length,
-      totalRevenueInScope: totalRevenue,
+      totalProductsInScope: filtered.length,
+      totalRevenueInScope: filteredRevenue,
       topProducts,
       bottomProducts,
     };
@@ -1311,8 +1380,10 @@ class AnalyticsStore {
     region?: string;
     store?: string;
     productId?: string;
+    forecastDays?: number;
     limit?: number;
   }): PredictionResponse {
+    const forecastDays = Math.round(Math.min(365, Math.max(1, params.forecastDays ?? 30)));
     const filter: ScopeFilter = { region: params.region, store: params.store };
     const limit = Math.min(Math.max(params.limit || 200, 10), 5000);
 
@@ -1581,7 +1652,20 @@ class AnalyticsStore {
 
       // Spread factor for prediction interval (±10% for High, up to ±26% for Directional)
       const band50Pct = Math.max(0.09, Math.min(0.26, (100 - confidencePct) / 170));
+      const bandCustomPct = Math.min(0.35, Math.max(0.08, band50Pct * Math.sqrt(forecastDays / 50)));
       const band6mPct = Math.min(0.35, band50Pct * 1.45);
+
+      let fCustomRev = 0;
+      let fCustomQty = 0;
+      let fCustomOrders = 0;
+      for (let d = 1; d <= forecastDays; d++) {
+        const dt = addDaysUtc(maxDate, d);
+        const wdIdx = (dt.getUTCDay() + 6) % 7;
+        const factor = forecastDayMultiplier(dailyDrift, d) * weekdayMult[wdIdx];
+        fCustomRev += dailyBaseRev * factor;
+        fCustomQty += dailyBaseQty * factor;
+        fCustomOrders += dailyBaseOrders * factor;
+      }
 
       let f50Rev = 0;
       let f50Qty = 0;
@@ -1607,8 +1691,9 @@ class AnalyticsStore {
         f6mOrders += dailyBaseOrders * factor;
       }
 
-      const avgDaily50 = f50Rev / 50;
-      const runRateDeltaPct = dailyBaseRev > 0 ? ((avgDaily50 - dailyBaseRev) / dailyBaseRev) * 100 : 0;
+      const avgDailyForecast = fCustomRev / Math.max(1, forecastDays);
+      const runRateDeltaPct =
+        dailyBaseRev > 0 ? ((avgDailyForecast - dailyBaseRev) / dailyBaseRev) * 100 : 0;
       const trend: ForecastTrendLabel =
         runRateDeltaPct >= 4.5 ? 'Growing' : runRateDeltaPct <= -4.5 ? 'Softening' : 'Stable';
 
@@ -1632,6 +1717,12 @@ class AnalyticsStore {
         dailyBaselineRevenue: dailyBaseRev,
         dailyBaselineQuantity: dailyBaseQty,
         momentumPct,
+        forecastDays,
+        forecastRevenue: fCustomRev,
+        forecastRevenueLow: fCustomRev * (1 - bandCustomPct),
+        forecastRevenueHigh: fCustomRev * (1 + bandCustomPct),
+        forecastQuantity: fCustomQty,
+        forecastOrders: Math.round(fCustomOrders),
         forecast50dRevenue: f50Rev,
         forecast50dRevenueLow: f50Rev * (1 - band50Pct),
         forecast50dRevenueHigh: f50Rev * (1 + band50Pct),
@@ -1648,11 +1739,14 @@ class AnalyticsStore {
       });
     }
 
-    items.sort((a, b) => b.forecast50dRevenue - a.forecast50dRevenue);
+    items.sort((a, b) => b.forecastRevenue - a.forecastRevenue);
 
     let growingCount = 0;
     let stableCount = 0;
     let softeningCount = 0;
+    let totalForecastRevenue = 0;
+    let totalForecastQuantity = 0;
+    let totalForecastOrders = 0;
     let total50dRevenue = 0;
     let total6mRevenue = 0;
     let confSum = 0;
@@ -1660,6 +1754,9 @@ class AnalyticsStore {
       if (it.trend === 'Growing') growingCount += 1;
       else if (it.trend === 'Softening') softeningCount += 1;
       else stableCount += 1;
+      totalForecastRevenue += it.forecastRevenue;
+      totalForecastQuantity += it.forecastQuantity;
+      totalForecastOrders += it.forecastOrders;
       total50dRevenue += it.forecast50dRevenue;
       total6mRevenue += it.forecast6mRevenue;
       confSum += it.confidencePct;
@@ -1668,7 +1765,8 @@ class AnalyticsStore {
     const selectedProduct =
       (params.productId ? items.find((p) => p.productId === params.productId) : items[0]) || null;
 
-    // Build 50-day daily chart series + 6-month monthly chart series for the selectedProduct
+    // Build custom-day forecast chart series + legacy 50-day/6-month series for compatibility
+    const seriesForecastDays: PredictionResponse['seriesForecastDays'] = [];
     const series50Days: PredictionResponse['series50Days'] = [];
     const series6Months: PredictionResponse['series6Months'] = [];
     let explanation: PredictionResponse['explanation'] = null;
@@ -1676,9 +1774,9 @@ class AnalyticsStore {
     if (selectedProduct) {
       const dailyDrift = (selectedProduct.momentumPct / 100) / Math.max(20, observedDays);
       const band50Pct = Math.max(0.09, Math.min(0.26, (100 - selectedProduct.confidencePct) / 170));
+      const bandCustomPct = Math.min(0.35, Math.max(0.08, band50Pct * Math.sqrt(forecastDays / 50)));
       const band6mPct = Math.min(0.35, band50Pct * 1.45);
 
-      // Historical daily series: use productDailyStats scaled to store share if single store
       const prodDailyRaw = new Map<string, { rev: number; qty: number }>();
       let prodRegionTotalRev = 0;
       for (const slice of this.slices.values()) {
@@ -1703,16 +1801,16 @@ class AnalyticsStore {
       const scaleToScope =
         prodRegionTotalRev > 0 ? selectedProduct.observedRevenue / prodRegionTotalRev : 1;
 
-      const histDates = sortedDates.slice(-21); // last 21 historical days for clean visual continuity
+      const histDates = sortedDates.slice(-21);
       for (const dt of histDates) {
         const dObj = addDaysUtc(dt, 0);
         const raw = prodDailyRaw.get(dt);
         const hRev = raw ? raw.rev * scaleToScope : 0;
         const hQty = raw ? raw.qty * scaleToScope : 0;
-        series50Days.push({
+        const point = {
           date: dt,
           label: formatShortUtc(dObj),
-          phase: 'historical',
+          phase: 'historical' as const,
           historicalRevenue: Number(hRev.toFixed(2)),
           forecastRevenue: null,
           lowRevenue: null,
@@ -1721,10 +1819,33 @@ class AnalyticsStore {
           forecastQuantity: null,
           lowQuantity: null,
           highQuantity: null,
+        };
+        seriesForecastDays.push(point);
+        series50Days.push(point);
+      }
+
+      for (let d = 1; d <= forecastDays; d++) {
+        const dtObj = addDaysUtc(maxDate, d);
+        const wdIdx = (dtObj.getUTCDay() + 6) % 7;
+        const factor = forecastDayMultiplier(dailyDrift, d) * weekdayMult[wdIdx];
+        const fRev = selectedProduct.dailyBaselineRevenue * factor;
+        const fQty = selectedProduct.dailyBaselineQuantity * factor;
+        const progressiveBand = bandCustomPct * (0.65 + 0.35 * (d / forecastDays));
+        seriesForecastDays.push({
+          date: toIso(dtObj),
+          label: formatShortUtc(dtObj),
+          phase: 'forecast',
+          historicalRevenue: null,
+          forecastRevenue: Number(fRev.toFixed(2)),
+          lowRevenue: Number((fRev * (1 - progressiveBand)).toFixed(2)),
+          highRevenue: Number((fRev * (1 + progressiveBand)).toFixed(2)),
+          historicalQuantity: null,
+          forecastQuantity: Number(fQty.toFixed(3)),
+          lowQuantity: Number((fQty * (1 - progressiveBand)).toFixed(3)),
+          highQuantity: Number((fQty * (1 + progressiveBand)).toFixed(3)),
         });
       }
 
-      // Connect last historical point into forecast smoothly on the chart
       for (let d = 1; d <= 50; d++) {
         const dtObj = addDaysUtc(maxDate, d);
         const wdIdx = (dtObj.getUTCDay() + 6) % 7;
@@ -1747,14 +1868,13 @@ class AnalyticsStore {
         });
       }
 
-      // 6-Month Chart Series: Observed 30-day normalized baseline + Months 1..6
       const normalized30dRev = selectedProduct.dailyBaselineRevenue * 30;
       const normalized30dQty = selectedProduct.dailyBaselineQuantity * 30;
       const normalized30dOrders = Math.round((selectedProduct.observedOrders / observedDays) * 30);
 
       series6Months.push({
         monthKey: 'observed',
-        label: 'Observed (30d avg)',
+        label: 'Past 30-day avg',
         phase: 'observed',
         revenue: Number(normalized30dRev.toFixed(2)),
         revenueLow: Number(normalized30dRev.toFixed(2)),
@@ -1798,25 +1918,25 @@ class AnalyticsStore {
         });
       }
 
-      // Plain-English 5-part explanation: What, Why, When, How, What Will
+      // Simple, everyday English 5-part explanation
       const netStats = networkProductRevPerStore.get(selectedProduct.productId);
       const netAvgPerStore =
         netStats && netStats.stores.size > 0 ? netStats.rev / netStats.stores.size : 0;
       const storeVsNetworkText =
         isSingleStore && netAvgPerStore > 0
           ? selectedProduct.observedRevenue >= netAvgPerStore * 1.15
-            ? `This store sells ${(selectedProduct.observedRevenue / netAvgPerStore).toFixed(1)}× more of this item than the average store in your network.`
+            ? `This store sells ${(selectedProduct.observedRevenue / netAvgPerStore).toFixed(1)}× more of this item than an average store.`
             : selectedProduct.observedRevenue <= netAvgPerStore * 0.85
-              ? `This store currently sells ${Math.round((selectedProduct.observedRevenue / netAvgPerStore) * 100)}% of the network store average for this item.`
-              : `This store performs right in line with your network store average for this item.`
-          : `Across the selected scope, this product generated ${selectedProduct.observedOrders.toLocaleString('en-IN')} customer orders.`;
+              ? `This store sells about ${Math.round((selectedProduct.observedRevenue / netAvgPerStore) * 100)}% of what an average store sells.`
+              : `This store sells about the same amount as an average store.`
+          : `In total, customers bought this item on ${selectedProduct.observedOrders.toLocaleString('en-IN')} bills.`;
 
       const momentumWord =
         selectedProduct.trend === 'Growing'
-          ? `trending upward (${selectedProduct.momentumPct >= 0 ? '+' : ''}${selectedProduct.momentumPct.toFixed(1)}% stronger in the second half of the month compared to the start)`
+          ? `going up (${selectedProduct.momentumPct >= 0 ? '+' : ''}${selectedProduct.momentumPct.toFixed(1)}% stronger recently than at the start)`
           : selectedProduct.trend === 'Softening'
-            ? `slowing down (${selectedProduct.momentumPct.toFixed(1)}% softer toward the end of the observed period)`
-            : `holding steady (${selectedProduct.momentumPct >= 0 ? '+' : ''}${selectedProduct.momentumPct.toFixed(1)}% variation across the month)`;
+            ? `slowing down (${selectedProduct.momentumPct.toFixed(1)}% lower recently than at the start)`
+            : `steady (${selectedProduct.momentumPct >= 0 ? '+' : ''}${selectedProduct.momentumPct.toFixed(1)}% change across the days)`;
 
       const unitWord = selectedProduct.unit.toLowerCase();
       const weeklyQty = selectedProduct.dailyBaselineQuantity * 7;
@@ -1826,16 +1946,17 @@ class AnalyticsStore {
       const peakHourText = `${formatHrLabel(peakHrIdx)}–${formatHrLabel((peakHrIdx + 1) % 24)}`;
 
       explanation = {
-        what: `"${selectedProduct.productName}" at ${selectedStoreName} is currently selling an average of ${selectedProduct.dailyBaselineQuantity.toFixed(2)} ${unitWord}/day (about ${weeklyQty.toFixed(1)} ${unitWord} and ${fmtMoney(weeklyRev)} in sales per week). Across the ${observedDays} observed days, customers bought it in ${selectedProduct.observedOrders.toLocaleString('en-IN')} separate orders at an average selling price of ${fmtMoney(selectedProduct.avgPricePerUnit)} per ${unitWord}.`,
-        why: `Demand for this product is ${momentumWord}. It recorded active sales on ${selectedProduct.activeSellingDays} out of ${observedDays} trading days (${Math.round((selectedProduct.activeSellingDays / observedDays) * 100)}% daily consistency), giving this forecast ${selectedProduct.confidenceLabel} confidence (${selectedProduct.confidencePct}%). ${storeVsNetworkText}`,
-        when: `Shoppers buy most heavily on ${peakWdName}s and ${secondWdName}s, with store checkout traffic peaking around ${peakHourText}. Plan replenishment deliveries 2–3 days before ${peakWdName} to prevent weekend stockouts, and review monthly reorder volume at the 50-day mark.`,
-        how: `This forecast runs 100% locally with zero external APIs. It takes your store's actual daily sales baseline, multiplies each future calendar day by this store's real Monday–Sunday shopping pattern, and applies a damped momentum curve (Holt damping 0.96/day) so short-term spikes taper smoothly instead of over-promising over 6 months.`,
-        whatWill: `Over the next 50 days, "${selectedProduct.productName}" is expected to generate about ${fmtMoney(selectedProduct.forecast50dRevenue)} (safe range: ${fmtMoney(selectedProduct.forecast50dRevenueLow)} to ${fmtMoney(selectedProduct.forecast50dRevenueHigh)}) across ~${selectedProduct.forecast50dQuantity.toFixed(1)} ${unitWord} and ${selectedProduct.forecast50dOrders.toLocaleString('en-IN')} orders. Over the next 6 months (180 days), expect roughly ${fmtMoney(selectedProduct.forecast6mRevenue)} (range: ${fmtMoney(selectedProduct.forecast6mRevenueLow)} to ${fmtMoney(selectedProduct.forecast6mRevenueHigh)}) and ~${selectedProduct.forecast6mQuantity.toFixed(1)} ${unitWord}.`,
+        what: `"${selectedProduct.productName}" at ${selectedStoreName} sells around ${selectedProduct.dailyBaselineQuantity.toFixed(2)} ${unitWord} per day (about ${weeklyQty.toFixed(1)} ${unitWord}, or ${fmtMoney(weeklyRev)} every week). Over ${observedDays} days of data, it appeared on ${selectedProduct.observedOrders.toLocaleString('en-IN')} bills at about ${fmtMoney(selectedProduct.avgPricePerUnit)} per ${unitWord}.`,
+        why: `Sales are ${momentumWord}. Customers bought it on ${selectedProduct.activeSellingDays} out of ${observedDays} days (${Math.round((selectedProduct.activeSellingDays / observedDays) * 100)}% of days), so this estimate is ${selectedProduct.confidenceLabel.toLowerCase()} reliability (${selectedProduct.confidencePct}%). ${storeVsNetworkText}`,
+        when: `Most customers buy this item on ${peakWdName} and ${secondWdName}, with the busiest counter rush around ${peakHourText}. Order fresh stock 2–3 days before ${peakWdName} so shelves stay full for the weekend.`,
+        how: `We start from your store's real daily sales average, adjust for which days of the week are busy or quiet, and gently follow whether sales have been rising or slowing down recently — without letting a single unusual day throw off the numbers.`,
+        whatWill: `In the next ${forecastDays} days, "${selectedProduct.productName}" should sell roughly ${selectedProduct.forecastQuantity.toFixed(1)} ${unitWord} across about ${selectedProduct.forecastOrders.toLocaleString('en-IN')} bills, bringing in around ${fmtMoney(selectedProduct.forecastRevenue)} (likely between ${fmtMoney(selectedProduct.forecastRevenueLow)} and ${fmtMoney(selectedProduct.forecastRevenueHigh)}).`,
       };
     }
 
     return {
       scopeLabel: selectedStoreName,
+      forecastDays,
       selectedStoreKey,
       selectedStoreName,
       selectedRegion,
@@ -1845,12 +1966,16 @@ class AnalyticsStore {
         growingCount,
         stableCount,
         softeningCount,
+        totalForecastRevenue,
+        totalForecastQuantity,
+        totalForecastOrders,
         total50dRevenue,
         total6mRevenue,
         avgConfidencePct: items.length > 0 ? Math.round(confSum / items.length) : 0,
       },
       products: items.slice(0, limit),
       selectedProduct,
+      seriesForecastDays,
       series50Days,
       series6Months,
       explanation,
@@ -2080,25 +2205,25 @@ class AnalyticsStore {
           const action = isFastGrower ? 'Buy More (+30%)' : 'Protect Core Stock';
           const reasons: string[] = [];
           reasons.push(
-            `Generates ${item.storeRevenueSharePct.toFixed(2)}% of store sales across ${item.storeOrders.toLocaleString('en-IN')} orders (${item.orderReachPct.toFixed(1)}% of all bills)`,
+            `Brings in ${item.storeRevenueSharePct.toFixed(2)}% of this store's sales across ${item.storeOrders.toLocaleString('en-IN')} bills (${item.orderReachPct.toFixed(1)}% of all bills)`,
           );
           if (item.activeDays >= observedDays * 0.7) {
-            reasons.push(`sells consistently on ${item.activeDays}/${item.observedDays} days`);
+            reasons.push(`sold regularly on ${item.activeDays} out of ${item.observedDays} days`);
           }
           if (item.momentumPct >= 4) {
-            reasons.push(`demand grew +${item.momentumPct.toFixed(1)}% late in the period`);
+            reasons.push(`sales grew +${item.momentumPct.toFixed(1)}% recently`);
           } else if (item.regionalAvgRevenue > 0 && item.storeRevenue > item.regionalAvgRevenue * 1.15) {
             reasons.push(
-              `outsells the ${targetStore.region} store average by ${((item.storeRevenue / item.regionalAvgRevenue - 1) * 100).toFixed(0)}%`,
+              `sells ${((item.storeRevenue / item.regionalAvgRevenue - 1) * 100).toFixed(0)}% more than the average ${targetStore.region} store`,
             );
           }
           if (item.discountRatePct <= 6 && item.voidRatePct <= 2) {
-            reasons.push('with healthy full-price realization and minimal voids');
+            reasons.push('sells at full price with very few returns');
           }
           return {
             ...item,
             action,
-            reason: `${reasons.join('; ')}. Keep priority safety stock so this anchor SKU never runs out.`,
+            reason: `${reasons.join('; ')}. Keep enough stock so this popular item never runs out.`,
           };
         });
 
@@ -2119,24 +2244,24 @@ class AnalyticsStore {
           const action = severeDrop ? 'Consider Dropping' : 'Reduce Order (-40%)';
           const reasons: string[] = [];
           reasons.push(
-            `Only ${item.storeOrders.toLocaleString('en-IN')} orders (${item.orderReachPct.toFixed(2)}% bill reach) contributing ${item.storeRevenueSharePct.toFixed(2)}% of store revenue`,
+            `Only ${item.storeOrders.toLocaleString('en-IN')} bills (${item.orderReachPct.toFixed(2)}% of bills), making up just ${item.storeRevenueSharePct.toFixed(2)}% of store sales`,
           );
           if (item.activeDays <= Math.max(3, Math.round(observedDays * 0.25))) {
-            reasons.push(`sat idle most of the month (sold on just ${item.activeDays}/${item.observedDays} days)`);
+            reasons.push(`rarely sold (only ${item.activeDays} out of ${item.observedDays} days)`);
           }
           if (item.momentumPct <= -5) {
-            reasons.push(`trending down (${item.momentumPct.toFixed(1)}%)`);
+            reasons.push(`sales dropped ${item.momentumPct.toFixed(1)}%`);
           }
           if (item.discountRatePct >= 15) {
-            reasons.push(`required heavy ${item.discountRatePct.toFixed(1)}% discounting to move`);
+            reasons.push(`needed ${item.discountRatePct.toFixed(1)}% discounts to sell`);
           }
           if (item.voidRatePct >= 5) {
-            reasons.push(`elevated ${item.voidRatePct.toFixed(1)}% void/return rate`);
+            reasons.push(`had ${item.voidRatePct.toFixed(1)}% returns or cancelled bills`);
           }
           return {
             ...item,
             action,
-            reason: `${reasons.join('; ')}. ${severeDrop ? 'Free up shelf space and working capital for faster-turning SKUs.' : 'Trim reorder quantity to prevent slow-moving stock pileup.'}`,
+            reason: `${reasons.join('; ')}. ${severeDrop ? 'Free up shelf space and cash for faster-selling items.' : 'Order less next time so stock does not sit around.'}`,
           };
         });
 
@@ -2169,7 +2294,7 @@ class AnalyticsStore {
             discountRatePct: 0,
             voidRatePct: 0,
             regionalAvgRevenue: avgRev,
-            reason: `Not yet stocked at ${targetStore.storeName}, but actively sells in ${rp.stores} nearby ${targetStore.region} stores (${rp.orders.toLocaleString('en-IN')} regional orders). Strong assortment-gap candidate to trial.`,
+            reason: `Not sold at ${targetStore.storeName} yet, even though it sells well in ${rp.stores} nearby ${targetStore.region} stores (${rp.orders.toLocaleString('en-IN')} bills). Good item to test here.`,
           };
         });
 
@@ -2274,24 +2399,24 @@ class AnalyticsStore {
         const momentumPct = computeMomentum(rs.bucketRev);
 
         let action: ProductRegionAllocationItem['action'] = 'Maintain';
-        let suggestedChange = 'Hold Current Split';
+        let suggestedChange = 'Keep Same';
         let reason = '';
 
         if (demandIndex >= 1.12 || (demandIndex >= 1.0 && momentumPct >= 5)) {
           action = 'Allocate More';
           suggestedChange = demandIndex >= 1.3 ? '+25% to +35% Stock' : '+15% to +25% Stock';
-          reason = `Over-indexes at ${demandIndex.toFixed(2)}× network demand (${revShareOfRegionPct.toFixed(2)}% of regional sales, ${orderReachPct.toFixed(1)}% bill reach across ${rs.activeStores}/${rt.totalStores} stores). Prioritizing inventory here yields the highest sell-through.`;
+          reason = `Sells ${demandIndex.toFixed(2)}× stronger than average here (${revShareOfRegionPct.toFixed(2)}% of region sales, ${orderReachPct.toFixed(1)}% of bills across ${rs.activeStores}/${rt.totalStores} stores). Send more stock to this region first.`;
         } else if (demandIndex <= 0.82 || rs.activeStores === 0) {
           action = 'Allocate Less';
-          suggestedChange = rs.rev === 0 ? 'Keep Minimal / Trial Only' : '-20% to -35% Stock';
+          suggestedChange = rs.rev === 0 ? 'Keep Minimal / Test Only' : '-20% to -35% Stock';
           reason =
             rs.rev === 0
-              ? `No recorded sales across ${rt.totalStores} stores in ${regionName}. Avoid bulk allocation unless running a targeted regional launch.`
-              : `Under-indexes at ${demandIndex.toFixed(2)}× network average (${revShareOfRegionPct.toFixed(2)}% share of region sales, ${orderReachPct.toFixed(1)}% bill reach). Reallocate excess inventory toward stronger regions.`;
+              ? `Zero sales across all ${rt.totalStores} stores in ${regionName}. Only send small test stock.`
+              : `Sells slower here (${demandIndex.toFixed(2)}× average, ${revShareOfRegionPct.toFixed(2)}% of region sales, ${orderReachPct.toFixed(1)}% of bills). Move extra stock to stronger regions.`;
         } else {
           action = 'Maintain';
           suggestedChange = 'Keep Steady (+/-5%)';
-          reason = `Performs near network benchmark (${demandIndex.toFixed(2)}× demand index, ${coveragePct.toFixed(0)}% store coverage). Maintain current replenishment cadence and expand to unserved high-traffic outlets.`;
+          reason = `Steady demand (${demandIndex.toFixed(2)}× average, stocked in ${coveragePct.toFixed(0)}% of stores). Keep normal supply going.`;
         }
 
         return {
@@ -2357,8 +2482,8 @@ class AnalyticsStore {
             momentumPct: 0,
             discountRatePct: 0,
             voidRatePct: 0,
-            suggestedChange: 'Introduce Starter Stock',
-            reason: `High-traffic store in ${st.region} with zero sales of this product so far — strong distribution gap opportunity given regional appetite.`,
+            suggestedChange: 'Try Starter Stock',
+            reason: `Busy store in ${st.region} that has not sold this item yet — good store to try stocking it.`,
           };
         }
         return {
@@ -2377,8 +2502,8 @@ class AnalyticsStore {
           momentumPct: 0,
           discountRatePct: 0,
           voidRatePct: 0,
-          suggestedChange: 'Do Not Over-Allocate',
-          reason: `No observed sales at this outlet; hold off on stocking until higher-demand stores are fully supplied.`,
+          suggestedChange: 'Hold Back Stock',
+          reason: `No sales at this store yet; send stock to busier stores first.`,
         };
       }
 
@@ -2400,8 +2525,8 @@ class AnalyticsStore {
           momentumPct,
           discountRatePct,
           voidRatePct,
-          suggestedChange: `Increase ${boost}`,
-          reason: `Pulls ${demandIndex.toFixed(2)}× network demand share (${skuShareOfStorePct.toFixed(2)}% of store revenue, ${orderReachPct.toFixed(1)}% of bills)${momentumPct >= 4 ? ` and grew +${momentumPct.toFixed(1)}% recently` : ''}. Send more stock here first.`,
+          suggestedChange: `Send ${boost} More`,
+          reason: `Sells ${demandIndex.toFixed(2)}× better than average here (${skuShareOfStorePct.toFixed(2)}% of store sales, ${orderReachPct.toFixed(1)}% of bills)${momentumPct >= 4 ? ` and grew +${momentumPct.toFixed(1)}% recently` : ''}. Send more stock here.`,
         };
       }
 
@@ -2423,8 +2548,8 @@ class AnalyticsStore {
           momentumPct,
           discountRatePct,
           voidRatePct,
-          suggestedChange: `Reduce ${cut}`,
-          reason: `Weak local pull at ${demandIndex.toFixed(2)}× network average (${orders} orders, ${skuShareOfStorePct.toFixed(2)}% of store sales)${discountRatePct >= 15 ? ` with ${discountRatePct.toFixed(1)}% discount drag` : ''}. Trim allocation and shift stock to over-indexing stores.`,
+          suggestedChange: `Send ${cut} Less`,
+          reason: `Slow demand here (${demandIndex.toFixed(2)}× average, ${orders} bills, ${skuShareOfStorePct.toFixed(2)}% of store sales)${discountRatePct >= 15 ? ` with ${discountRatePct.toFixed(1)}% discounts` : ''}. Cut stock here and move it to stronger stores.`,
         };
       }
 
@@ -2444,8 +2569,8 @@ class AnalyticsStore {
         momentumPct,
         discountRatePct,
         voidRatePct,
-        suggestedChange: 'Keep Steady',
-        reason: `Steady near-average pull (${demandIndex.toFixed(2)}× demand index, ${orderReachPct.toFixed(1)}% bill reach). Maintain current stock allocation.`,
+        suggestedChange: 'Keep Same',
+        reason: `Normal steady sales (${demandIndex.toFixed(2)}× average, ${orderReachPct.toFixed(1)}% of bills). Keep current stock level.`,
       };
     });
 
@@ -2789,21 +2914,33 @@ class AnalyticsStore {
   getDataChecks(params: {
     region?: string;
     store?: string;
+    category?: string;
+    subCategory?: string;
+    issueCode?: string;
     discountThresholdPct?: number;
     flagScientificBarcodes?: boolean;
   }): DataChecksResponse {
     const discountThresholdPct = Math.min(Math.max(params.discountThresholdPct ?? 25, 1), 95);
     const flagScientificBarcodes = params.flagScientificBarcodes ?? true;
     const filter: ScopeFilter = { region: params.region, store: params.store };
+    const catFilter = params.category && params.category !== 'ALL' ? params.category : null;
+    const subCatFilter =
+      params.subCategory && params.subCategory !== 'ALL' ? params.subCategory : null;
+    const requestedIssueCode =
+      params.issueCode && params.issueCode !== 'ALL' ? params.issueCode : null;
 
     let totalRowsAudited = 0;
     const counts = new Map<string, IssueBucket>();
     const samples: DataIssueSample[] = [];
+    const scopedProductIds = new Set<string>();
 
     // Aggregate cross-file product metadata consistency
     const mergedProdConsistency = new Map<
       string,
       {
+        productName: string;
+        category: string;
+        subCategory: string;
         names: Set<string>;
         categories: Set<string>;
         units: Set<string>;
@@ -2813,20 +2950,29 @@ class AnalyticsStore {
       }
     >();
 
+    const isGlobalScope =
+      (!filter.region || filter.region === 'ALL') && (!filter.store || filter.store === 'ALL');
+    const hasCatFilter = Boolean(catFilter || subCatFilter);
+
     for (const slice of this.slices.values()) {
-      // Count scoped rows
       for (const st of slice.stores.values()) {
         if (matchesScope(st.region, st.storeKey, filter)) {
           totalRowsAudited += st.lineCount;
         }
       }
 
-      const isGlobal = (!filter.region || filter.region === 'ALL') && (!filter.store || filter.store === 'ALL');
+      if (!isGlobalScope) {
+        for (const ps of slice.productStoreStats.values()) {
+          if (matchesScope(ps.region, ps.storeKey, filter)) {
+            scopedProductIds.add(ps.productId);
+          }
+        }
+      }
 
-      if (isGlobal) {
+      if (isGlobalScope && !hasCatFilter) {
         for (const [code, bucket] of slice.dataIssues.counts.entries()) {
           if (code === 'SCIENTIFIC_BARCODE' && !flagScientificBarcodes) continue;
-          if (code === 'EXCESSIVE_DISCOUNT') continue; // computed dynamically from threshold below
+          if (code === 'EXCESSIVE_DISCOUNT') continue;
           const ex = counts.get(code) || { count: 0, affectedRevenue: 0 };
           ex.count += bucket.count;
           ex.affectedRevenue += bucket.affectedRevenue;
@@ -2834,40 +2980,67 @@ class AnalyticsStore {
         }
       }
 
+      const maxSampleLimit = requestedIssueCode ? 2500 : 1200;
+
       for (const s of slice.dataIssues.samples) {
         if (s.issueCode === 'SCIENTIFIC_BARCODE' && !flagScientificBarcodes) continue;
         if (s.issueCode === 'EXCESSIVE_DISCOUNT') continue;
         if (filter.region && filter.region !== 'ALL' && s.region !== filter.region) continue;
-        if (filter.store && filter.store !== 'ALL' && !filter.store.endsWith(`||${s.storeName}`)) continue;
-        if (!isGlobal) {
+        if (filter.store && filter.store !== 'ALL' && !filter.store.endsWith(`||${s.storeName}`))
+          continue;
+        if (catFilter && (s.category || 'Uncategorized') !== catFilter) continue;
+        if (subCatFilter && (s.subCategory || 'Uncategorized') !== subCatFilter) continue;
+
+        if (!isGlobalScope || hasCatFilter) {
           const ex = counts.get(s.issueCode) || { count: 0, affectedRevenue: 0 };
           ex.count += 1;
           counts.set(s.issueCode, ex);
         }
-        if (samples.length < 300) {
+        if (
+          (!requestedIssueCode || s.issueCode === requestedIssueCode) &&
+          samples.length < maxSampleLimit
+        ) {
           samples.push(s);
         }
       }
 
-      // Dynamic discount threshold evaluation
       for (const hd of slice.dataIssues.highDiscountRows) {
         if (hd.discountPct < discountThresholdPct) continue;
-        if (filter.region && filter.region !== 'ALL' && hd.sample.region !== filter.region) continue;
-        if (filter.store && filter.store !== 'ALL' && !filter.store.endsWith(`||${hd.sample.storeName}`))
+        if (filter.region && filter.region !== 'ALL' && hd.sample.region !== filter.region)
           continue;
+        if (
+          filter.store &&
+          filter.store !== 'ALL' &&
+          !filter.store.endsWith(`||${hd.sample.storeName}`)
+        ) {
+          continue;
+        }
+        if (catFilter && (hd.sample.category || 'Uncategorized') !== catFilter) continue;
+        if (subCatFilter && (hd.sample.subCategory || 'Uncategorized') !== subCatFilter) continue;
+
         const ex = counts.get('EXCESSIVE_DISCOUNT') || { count: 0, affectedRevenue: 0 };
         ex.count += 1;
         ex.affectedRevenue += hd.revenue;
         counts.set('EXCESSIVE_DISCOUNT', ex);
-        if (samples.length < 350) {
+        if (
+          (!requestedIssueCode || requestedIssueCode === 'EXCESSIVE_DISCOUNT') &&
+          samples.length < maxSampleLimit
+        ) {
           samples.push(hd.sample);
         }
       }
 
       for (const [pid, meta] of slice.products.entries()) {
+        if (!isGlobalScope && !scopedProductIds.has(pid)) continue;
+        if (catFilter && (meta.category || 'Uncategorized') !== catFilter) continue;
+        if (subCatFilter && (meta.subCategory || 'Uncategorized') !== subCatFilter) continue;
+
         let entry = mergedProdConsistency.get(pid);
         if (!entry) {
           entry = {
+            productName: meta.name || pid,
+            category: meta.category || 'Uncategorized',
+            subCategory: meta.subCategory || 'Uncategorized',
             names: new Set(),
             categories: new Set(),
             units: new Set(),
@@ -2891,7 +3064,10 @@ class AnalyticsStore {
       if (c.names.size > 1) {
         inconsistentProducts.push({
           productId,
-          issueType: 'Multiple Product Names',
+          productName: c.productName,
+          category: c.category,
+          subCategory: c.subCategory,
+          issueType: 'Different Product Names',
           values: Array.from(c.names).slice(0, 4),
           occurrences: c.occurrences,
         });
@@ -2899,7 +3075,10 @@ class AnalyticsStore {
       if (c.categories.size > 1) {
         inconsistentProducts.push({
           productId,
-          issueType: 'Conflicting Categories',
+          productName: c.productName,
+          category: c.category,
+          subCategory: c.subCategory,
+          issueType: 'Different Categories',
           values: Array.from(c.categories).slice(0, 4),
           occurrences: c.occurrences,
         });
@@ -2907,7 +3086,10 @@ class AnalyticsStore {
       if (c.units.size > 1) {
         inconsistentProducts.push({
           productId,
-          issueType: 'Conflicting Units of Measure',
+          productName: c.productName,
+          category: c.category,
+          subCategory: c.subCategory,
+          issueType: 'Different Units (Kg/Piece)',
           values: Array.from(c.units).slice(0, 4),
           occurrences: c.occurrences,
         });
@@ -2919,7 +3101,10 @@ class AnalyticsStore {
         if (minM > 0 && (maxM - minM) / minM > 0.15) {
           inconsistentProducts.push({
             productId,
-            issueType: 'MRP Variance (>15%)',
+            productName: c.productName,
+            category: c.category,
+            subCategory: c.subCategory,
+            issueType: 'MRP Change (>15%)',
             values: vals.slice(0, 4).map((v) => v.toFixed(2)),
             occurrences: c.occurrences,
           });
@@ -2961,7 +3146,12 @@ class AnalyticsStore {
 
     const cleanRowRatePct =
       totalRowsAudited > 0
-        ? Math.max(0, ((totalRowsAudited - Math.min(totalRowsAudited, criticalCount + warningCount)) / totalRowsAudited) * 100)
+        ? Math.max(
+            0,
+            ((totalRowsAudited - Math.min(totalRowsAudited, criticalCount + warningCount)) /
+              totalRowsAudited) *
+              100,
+          )
         : 100;
 
     return {
@@ -2973,7 +3163,7 @@ class AnalyticsStore {
       cleanRowRatePct,
       discountThresholdPct,
       categories,
-      inconsistentProducts: inconsistentProducts.slice(0, 100),
+      inconsistentProducts: inconsistentProducts.slice(0, 1000),
       samples,
     };
   }
@@ -3160,12 +3350,12 @@ class AnalyticsStore {
 
       const paceLabel =
         trend === 'Growing'
-          ? `trending up (+${momentumPct.toFixed(1)}%)`
+          ? `going up (+${momentumPct.toFixed(1)}%)`
           : trend === 'Softening'
-            ? `softening (${momentumPct.toFixed(1)}%)`
+            ? `slowing down (${momentumPct.toFixed(1)}%)`
             : `steady (${momentumPct >= 0 ? '+' : ''}${momentumPct.toFixed(1)}%)`;
 
-      const replenishmentNote = `Sold ${formatQtyInline(rec.qty, unit)} across ${observedDays} observed days (active on ${activeSellingDays} days, avg ${formatQtyInline(dailyAvgQty, unit)}/day) at ${rec.storeName}. Demand is ${paceLabel}, giving a ${coverDays}-day base need of ${formatQtyInline(baseRequiredQty, unit)} and a performance-adjusted need of ${formatQtyInline(performanceRequiredQty, unit)}. Adding a ${safetyBufferPct}% safety buffer (${formatQtyInline(safetyBufferQty, unit)}) for selling-day variability sets the recommended ${coverDays}-day cover quantity to ${formatQtyInline(recommendedOrderQty, unit)}.`;
+      const replenishmentNote = `Sold ${formatQtyInline(rec.qty, unit)} in ${observedDays} days (active on ${activeSellingDays} days, about ${formatQtyInline(dailyAvgQty, unit)}/day) at ${rec.storeName}. Sales are ${paceLabel}, so ${coverDays}-day normal need is ${formatQtyInline(baseRequiredQty, unit)}, adjusted to ${formatQtyInline(performanceRequiredQty, unit)}. With a ${safetyBufferPct}% safety buffer (${formatQtyInline(safetyBufferQty, unit)}) for ups and downs, you need ${formatQtyInline(recommendedOrderQty, unit)} for ${coverDays} days.`;
 
       items.push({
         productId: rec.productId,

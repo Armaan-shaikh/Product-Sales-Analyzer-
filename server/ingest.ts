@@ -121,7 +121,7 @@ export class SliceBuilder {
     this.issueCounts.set(code, bucket);
 
     const seen = this.sampleCountPerCode.get(code) || 0;
-    if (seen < 40) {
+    if (seen < 2500) {
       this.sampleCountPerCode.set(code, seen + 1);
       this.issueSamples.push({
         issueCode: code,
@@ -133,6 +133,8 @@ export class SliceBuilder {
         orderId: row.orderId,
         productId: row.productId || '(blank)',
         productName: row.productName || '(blank)',
+        category: row.category || 'Uncategorized',
+        subCategory: row.subCategory || 'Uncategorized',
         detail,
         observedValue,
       });
@@ -295,10 +297,12 @@ export class SliceBuilder {
               orderId,
               productId,
               productName,
+              category: row.category || 'Uncategorized',
+              subCategory: row.subCategory || 'Uncategorized',
               detail:
                 posDiscount > row.grossSale
-                  ? 'Discount Total Value exceeds Gross Sale'
-                  : `High discount rate (${discPct.toFixed(1)}%)${row.discountRemarks ? ` · ${row.discountRemarks}` : ''}`,
+                  ? 'Discount amount is higher than the sale amount'
+                  : `High discount (${discPct.toFixed(1)}%)${row.discountRemarks ? ` · ${row.discountRemarks}` : ''}`,
               observedValue: `Disc=${posDiscount.toFixed(2)} (${discPct.toFixed(1)}%)`,
             },
           });

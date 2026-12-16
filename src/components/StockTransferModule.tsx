@@ -42,6 +42,7 @@ import {
   formatShortDate,
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
+import { SearchableSelect } from './SearchableSelect.tsx';
 
 interface StockTransferModuleProps {
   overview: WorkspaceOverview | null;
@@ -951,57 +952,55 @@ export function StockTransferModule({
                 Filter Scope
               </span>
 
-              <select
+              <SearchableSelect
+                ariaLabel="Filter stock by store"
                 value={localStoreFilter}
-                onChange={(e) => setLocalStoreFilter(e.target.value)}
-                aria-label="Filter stock by store"
-                className="px-3 py-1.5 text-xs font-medium bg-white border border-[#C6C1B5] rounded-lg text-[#1C1C1A] max-w-[230px] focus:outline-none focus:border-[#1C1C1A]"
-              >
-                <option value="ALL">All Stores ({data.storeSummaries.length})</option>
-                {data.storeSummaries.map((st) => (
-                  <option key={st.storeKey} value={st.storeKey}>
-                    {st.storeName}
-                    {st.immediateTransferCount > 0
-                      ? ` (${st.immediateTransferCount} RED)`
-                      : ''}
-                  </option>
-                ))}
-              </select>
+                onChange={setLocalStoreFilter}
+                options={[
+                  { value: 'ALL', label: `All Stores (${data.storeSummaries.length})` },
+                  ...data.storeSummaries.map((st) => ({
+                    value: st.storeKey,
+                    label: st.storeName,
+                    hint:
+                      st.immediateTransferCount > 0
+                        ? `${st.immediateTransferCount} RED`
+                        : undefined,
+                  })),
+                ]}
+                searchPlaceholder="Search store..."
+                variant="compact"
+                className="w-[230px]"
+              />
 
-              <select
+              <SearchableSelect
+                ariaLabel="Filter stock by category"
                 value={categoryFilter}
-                onChange={(e) => {
-                  const nextCat = e.target.value;
+                onChange={(nextCat) => {
                   setCategoryFilter(nextCat);
                   setSubCategoryFilter('ALL');
                 }}
-                aria-label="Filter stock by category"
-                className="px-3 py-1.5 text-xs font-medium bg-white border border-[#C6C1B5] rounded-lg text-[#1C1C1A] max-w-[220px] focus:outline-none focus:border-[#1C1C1A]"
-              >
-                <option value="ALL">All Categories ({data.categories.length})</option>
-                {data.categories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: 'ALL', label: `All Categories (${data.categories.length})` },
+                  ...data.categories.map((cat) => ({ value: cat, label: cat })),
+                ]}
+                searchPlaceholder="Search category..."
+                variant="compact"
+                className="w-[215px]"
+              />
 
-              <select
+              <SearchableSelect
+                ariaLabel="Filter stock by sub-category"
                 value={subCategoryFilter}
-                onChange={(e) => setSubCategoryFilter(e.target.value)}
-                aria-label="Filter stock by sub-category"
+                onChange={setSubCategoryFilter}
                 disabled={data.subCategories.length === 0}
-                className="px-3 py-1.5 text-xs font-medium bg-white border border-[#C6C1B5] rounded-lg text-[#1C1C1A] max-w-[220px] focus:outline-none focus:border-[#1C1C1A] disabled:opacity-50"
-              >
-                <option value="ALL">
-                  All Sub-Categories ({data.subCategories.length})
-                </option>
-                {data.subCategories.map((sub) => (
-                  <option key={sub} value={sub}>
-                    {sub}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: 'ALL', label: `All Sub-Categories (${data.subCategories.length})` },
+                  ...data.subCategories.map((sub) => ({ value: sub, label: sub })),
+                ]}
+                searchPlaceholder="Search sub-category..."
+                variant="compact"
+                className="w-[225px]"
+              />
 
               {(localStoreFilter !== 'ALL' ||
                 categoryFilter !== 'ALL' ||

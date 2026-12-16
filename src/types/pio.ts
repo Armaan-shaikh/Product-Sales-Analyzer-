@@ -84,6 +84,8 @@ export interface WorkspaceOverview {
   brands: string[];
   units: string[];
   dateRange: { min: string; max: string } | null;
+  observedDays: number;
+  categorySubCategories: Record<string, string[]>;
   totals: {
     rows: number;
     orders: number;
@@ -217,6 +219,7 @@ export interface ContributionResponse {
     productCount: number;
     revenueSharePct: number;
     quantitySharePct: number;
+    ordersSharePct: number;
   }>;
   bySubCategory: Array<{
     name: string;
@@ -226,6 +229,7 @@ export interface ContributionResponse {
     orders: number;
     revenueSharePct: number;
     quantitySharePct: number;
+    ordersSharePct: number;
   }>;
   byProduct: Array<{
     productId: string;
@@ -238,8 +242,24 @@ export interface ContributionResponse {
     orders: number;
     revenueSharePct: number;
     quantitySharePct: number;
+    ordersSharePct: number;
     cumulativeRevenuePct: number;
   }>;
+}
+
+export interface ConcentrationRankedProduct {
+  rank: number;
+  productId: string;
+  name: string;
+  category: string;
+  subCategory: string;
+  brand: string;
+  unit: string;
+  orders: number;
+  quantity: number;
+  revenue: number;
+  revenueSharePct: number;
+  cumulativeRevenuePct: number;
 }
 
 export interface ConcentrationResponse {
@@ -272,6 +292,7 @@ export interface ConcentrationResponse {
     top10SharePct: number;
     revenue: number;
   }>;
+  rankedProducts: ConcentrationRankedProduct[];
 }
 
 export interface ProductComparisonResponse {
@@ -347,6 +368,12 @@ export interface ProductStoreForecastItem {
   dailyBaselineRevenue: number;
   dailyBaselineQuantity: number;
   momentumPct: number;
+  forecastDays: number;
+  forecastRevenue: number;
+  forecastRevenueLow: number;
+  forecastRevenueHigh: number;
+  forecastQuantity: number;
+  forecastOrders: number;
   forecast50dRevenue: number;
   forecast50dRevenueLow: number;
   forecast50dRevenueHigh: number;
@@ -372,6 +399,7 @@ export interface PredictionExplanation {
 
 export interface PredictionResponse {
   scopeLabel: string;
+  forecastDays: number;
   selectedStoreKey: string;
   selectedStoreName: string;
   selectedRegion: string;
@@ -381,12 +409,28 @@ export interface PredictionResponse {
     growingCount: number;
     stableCount: number;
     softeningCount: number;
+    totalForecastRevenue: number;
+    totalForecastQuantity: number;
+    totalForecastOrders: number;
     total50dRevenue: number;
     total6mRevenue: number;
     avgConfidencePct: number;
   };
   products: ProductStoreForecastItem[];
   selectedProduct: ProductStoreForecastItem | null;
+  seriesForecastDays: Array<{
+    date: string;
+    label: string;
+    phase: 'historical' | 'forecast';
+    historicalRevenue: number | null;
+    forecastRevenue: number | null;
+    lowRevenue: number | null;
+    highRevenue: number | null;
+    historicalQuantity: number | null;
+    forecastQuantity: number | null;
+    lowQuantity: number | null;
+    highQuantity: number | null;
+  }>;
   series50Days: Array<{
     date: string;
     label: string;
@@ -856,6 +900,8 @@ export interface DataIssueSample {
   orderId: string;
   productId: string;
   productName: string;
+  category: string;
+  subCategory: string;
   detail: string;
   observedValue: string;
 }
@@ -871,6 +917,9 @@ export interface DataChecksResponse {
   categories: DataIssueCategorySummary[];
   inconsistentProducts: Array<{
     productId: string;
+    productName: string;
+    category: string;
+    subCategory: string;
     issueType: string;
     values: string[];
     occurrences: number;
@@ -897,6 +946,7 @@ export type ExportListId =
   | 'concentration-buckets'
   | 'concentration-pareto'
   | 'concentration-categories'
+  | 'concentration-tier'
   | 'comparison-products'
   | 'comparison-locations'
   | 'top-of-store-top'

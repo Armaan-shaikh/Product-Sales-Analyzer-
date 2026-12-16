@@ -32,6 +32,7 @@ import {
   formatQuantity,
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
+import { SearchableSelect } from './SearchableSelect.tsx';
 
 interface CoverDaysModuleProps {
   overview: WorkspaceOverview;
@@ -42,6 +43,12 @@ interface CoverDaysModuleProps {
 }
 
 const COVER_DAY_PRESETS = [7, 15, 30, 45, 60, 90] as const;
+
+function friendlyTrendLabel(trend: ForecastTrendLabel): string {
+  if (trend === 'Growing') return 'Going Up';
+  if (trend === 'Softening') return 'Slowing Down';
+  return 'Steady';
+}
 
 export function CoverDaysModule({
   overview,
@@ -217,43 +224,49 @@ export function CoverDaysModule({
               <label htmlFor="cover-store-select" className="text-xs font-medium text-[#5E5C56]">
                 Store:
               </label>
-              <select
+              <SearchableSelect
                 id="cover-store-select"
+                ariaLabel="Select store for cover days"
                 value={localStore}
-                onChange={(e) => {
-                  setLocalStore(e.target.value);
+                onChange={(val) => {
+                  setLocalStore(val);
                   setOnHandInput('');
                 }}
-                className="text-sm font-medium text-[#1C1C1A] bg-[#FAF9F5] border border-[#C6C1B5] rounded-lg px-3 py-1.5 max-w-[260px] focus:outline-none focus:border-[#1C1C1A]"
-              >
-                <option value="ALL">All Stores in Scope ({storesInRegion.length})</option>
-                {storesInRegion.map((s) => (
-                  <option key={s.storeKey} value={s.storeKey}>
-                    {s.storeName} ({s.region})
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: 'ALL', label: `All Stores (${storesInRegion.length})` },
+                  ...storesInRegion.map((s) => ({
+                    value: s.storeKey,
+                    label: s.storeName,
+                    hint: s.region,
+                  })),
+                ]}
+                searchPlaceholder="Search store..."
+                variant="compact"
+                className="w-[240px]"
+              />
             </div>
 
             <div className="flex items-center gap-2">
               <label htmlFor="cover-product-select" className="text-xs font-medium text-[#5E5C56]">
                 Product:
               </label>
-              <select
+              <SearchableSelect
                 id="cover-product-select"
+                ariaLabel="Select product for cover days"
                 value={selected?.productId || ''}
-                onChange={(e) => {
-                  setSelectedProductId(e.target.value);
+                onChange={(val) => {
+                  setSelectedProductId(val);
                   setOnHandInput('');
                 }}
-                className="text-sm font-medium text-[#1C1C1A] bg-[#FAF9F5] border border-[#C6C1B5] rounded-lg px-3 py-1.5 max-w-[290px] focus:outline-none focus:border-[#1C1C1A]"
-              >
-                {data.products.map((p) => (
-                  <option key={p.productId} value={p.productId}>
-                    {p.productName} ({p.category})
-                  </option>
-                ))}
-              </select>
+                options={data.products.map((p) => ({
+                  value: p.productId,
+                  label: p.productName,
+                  hint: p.category,
+                }))}
+                searchPlaceholder="Search product..."
+                variant="compact"
+                className="w-[270px]"
+              />
             </div>
           </div>
 
@@ -261,7 +274,7 @@ export function CoverDaysModule({
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-1.5 text-xs font-medium text-[#5E5C56]">
               <CalendarRange className="w-4 h-4 text-[#0F766E] shrink-0" />
-              <span>Target Cover Days:</span>
+              <span>Days to Stock For:</span>
             </div>
 
             <div className="inline-flex rounded-lg border border-[#C6C1B5] bg-[#FAF9F5] p-0.5">
@@ -306,21 +319,21 @@ export function CoverDaysModule({
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
             <div className="text-xs text-[#5E5C56]">
-              Recommended Qty ({data.coverDays} Cover Days)
+              Qty Needed ({data.coverDays} Days)
             </div>
             <div className="text-2xl font-mono tabular-nums font-semibold text-[#0F766E] mt-1">
               {formatQuantity(selected.recommendedOrderQty, selected.unit)}
             </div>
             <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
-              Base pace ({data.coverDays}d): {formatQuantity(selected.baseRequiredQty, selected.unit)}
+              Normal pace ({data.coverDays}d): {formatQuantity(selected.baseRequiredQty, selected.unit)}
             </div>
             <div className="text-xs text-[#5E5C56] mt-0.5">
-              Includes +{selected.safetyBufferPct}% variability buffer
+              Includes +{selected.safetyBufferPct}% extra safety stock
             </div>
           </div>
 
           <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-            <div className="text-xs text-[#5E5C56]">Performance-Adjusted Need</div>
+            <div className="text-xs text-[#5E5C56]">Trend-Adjusted Need</div>
             <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
               {formatQuantity(selected.performanceRequiredQty, selected.unit)}
             </div>
@@ -333,25 +346,25 @@ export function CoverDaysModule({
                 <ArrowRight className="w-3.5 h-3.5" />
               )}
               <span>
-                {selected.trend} ({selected.momentumPct >= 0 ? '+' : ''}
+                {friendlyTrendLabel(selected.trend)} ({selected.momentumPct >= 0 ? '+' : ''}
                 {selected.momentumPct.toFixed(1)}% · {selected.trendFactor.toFixed(2)}× pace)
               </span>
             </div>
             <div className="text-xs text-[#5E5C56] mt-0.5 font-mono tabular-nums">
-              Avg daily rate: {formatQuantity(selected.dailyAvgQty, selected.unit)}/day
+              Daily average: {formatQuantity(selected.dailyAvgQty, selected.unit)}/day
             </div>
           </div>
 
           <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-            <div className="text-xs text-[#5E5C56]">Safety Buffer Allocation</div>
+            <div className="text-xs text-[#5E5C56]">Extra Safety Stock</div>
             <div className="text-2xl font-mono tabular-nums font-semibold text-[#B45309] mt-1">
               +{formatQuantity(selected.safetyBufferQty, selected.unit)}
             </div>
             <div className="text-xs text-[#5E5C56] mt-1 font-mono tabular-nums">
-              +{selected.safetyBufferPct}% buffer above adjusted demand
+              +{selected.safetyBufferPct}% added for busy days
             </div>
             <div className="text-xs text-[#5E5C56] mt-0.5">
-              Sold on {selected.activeSellingDays} of {selected.observedDays} observed days
+              Sold on {selected.activeSellingDays} of {selected.observedDays} days
             </div>
           </div>
 
@@ -364,7 +377,7 @@ export function CoverDaysModule({
               Avg price: {formatCurrencyExact(selected.avgPricePerUnit, currencySymbol)} / {selected.unit}
             </div>
             <div className="text-xs text-[#5E5C56] mt-0.5 font-mono tabular-nums">
-              Observed period sales: {formatCurrency(selected.observedRevenue, currencySymbol)}
+              Past sales: {formatCurrency(selected.observedRevenue, currencySymbol)}
             </div>
           </div>
         </div>
@@ -378,25 +391,25 @@ export function CoverDaysModule({
             <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                  {selected.productName} — Quantity Required Across Cover-Day Horizons
+                  {selected.productName} — Stock Needed for Different Day Targets
                 </h3>
                 <p className="text-xs text-[#5E5C56] mt-0.5">
                   {selected.storeName} ({selected.region}) · {selected.category} · Highlighted bar
-                  shows your selected {data.coverDays}-day target.
+                  shows your {data.coverDays}-day target.
                 </p>
               </div>
               <div className="flex items-center gap-4 text-xs text-[#5E5C56]">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-xs bg-[#0F766E]" />
-                  Selected ({data.coverDays}d)
+                  Chosen ({data.coverDays}d)
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-xs bg-[#3F3E3B]" />
-                  Other Milestones
+                  Other Day Targets
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-xs bg-[#B45309]/55" />
-                  Safety Buffer
+                  Safety Stock
                 </span>
               </div>
             </div>
@@ -428,28 +441,28 @@ export function CoverDaysModule({
                       return (
                         <div className="bg-white border border-[#C6C1B5] rounded-lg px-3.5 py-2.5 shadow-sm text-xs space-y-1">
                           <div className="font-semibold text-[#1C1C1A]">
-                            {row.days} Cover Days {row.isSelected ? '(Selected Target)' : ''}
+                            {row.days} Days {row.isSelected ? '(Chosen Target)' : ''}
                           </div>
                           <div className="flex justify-between gap-4 text-[#5E5C56]">
-                            <span>Base Historical Pace:</span>
+                            <span>Normal Daily Pace:</span>
                             <span className="font-mono tabular-nums text-[#1C1C1A]">
                               {formatQuantity(row.baseQty, selected.unit)}
                             </span>
                           </div>
                           <div className="flex justify-between gap-4 text-[#5E5C56]">
-                            <span>Performance-Adjusted:</span>
+                            <span>Trend-Adjusted:</span>
                             <span className="font-mono tabular-nums text-[#1C1C1A]">
                               {formatQuantity(row.performanceQty, selected.unit)}
                             </span>
                           </div>
                           <div className="flex justify-between gap-4 text-[#B45309]">
-                            <span>Safety Buffer (+{selected.safetyBufferPct}%):</span>
+                            <span>Safety Stock (+{selected.safetyBufferPct}%):</span>
                             <span className="font-mono tabular-nums">
                               +{formatQuantity(row.safetyBufferQty, selected.unit)}
                             </span>
                           </div>
                           <div className="flex justify-between gap-4 pt-1 border-t border-[#EFECE5] font-semibold text-[#0F766E]">
-                            <span>Recommended Total:</span>
+                            <span>Total Needed:</span>
                             <span className="font-mono tabular-nums">
                               {formatQuantity(row.totalRequiredQty, selected.unit)}
                             </span>
@@ -498,12 +511,12 @@ export function CoverDaysModule({
             </div>
           </div>
 
-          {/* Right: Current Stock On-Hand Net Replenishment Calculator & Plain-English Basis */}
+          {/* Right: Current Stock On-Hand Calculator & Plain-English Basis */}
           <div className="lg:col-span-4 bg-white border border-[#DDD9CE] rounded-xl overflow-hidden flex flex-col">
             <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex items-center gap-2">
               <PackageCheck className="w-4 h-4 text-[#0F766E] shrink-0" />
               <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                Net Purchase Order Calculator
+                How Much to Order Now
               </h3>
             </div>
 
@@ -514,7 +527,7 @@ export function CoverDaysModule({
                     htmlFor="current-stock-input"
                     className="block text-xs font-medium text-[#5E5C56] mb-1.5"
                   >
-                    Optional: Enter Current Stock On Hand ({selected.unit})
+                    Optional: Stock On Hand Now ({selected.unit})
                   </label>
                   <input
                     id="current-stock-input"
@@ -530,31 +543,31 @@ export function CoverDaysModule({
 
                 <div className="divide-y divide-[#EFECE5] text-xs">
                   <div className="py-2 flex items-center justify-between gap-2">
-                    <span className="text-[#5E5C56]">Target ({data.coverDays}d incl. buffer)</span>
+                    <span className="text-[#5E5C56]">Need for {data.coverDays}d (incl. safety)</span>
                     <span className="font-mono tabular-nums font-semibold text-[#1C1C1A]">
                       {formatQuantity(selected.recommendedOrderQty, selected.unit)}
                     </span>
                   </div>
                   <div className="py-2 flex items-center justify-between gap-2">
-                    <span className="text-[#5E5C56]">Current Stock Covers</span>
+                    <span className="text-[#5E5C56]">Current Stock Lasts</span>
                     <span className="font-mono tabular-nums font-medium text-[#1C1C1A]">
                       {netOrderCalc.currentCoverDays.toFixed(1)} days
                     </span>
                   </div>
                   <div className="py-2.5 flex items-center justify-between gap-2">
-                    <span className="font-semibold text-[#1C1C1A]">Net Qty to Order Now</span>
+                    <span className="font-semibold text-[#1C1C1A]">Qty to Order Now</span>
                     <span
                       className={`font-mono tabular-nums text-sm font-semibold ${
                         netOrderCalc.isAlreadyCovered ? 'text-[#0F766E]' : 'text-[#B91C1C]'
                       }`}
                     >
                       {netOrderCalc.isAlreadyCovered
-                        ? '0 (Already Covered)'
+                        ? '0 (Enough Stock)'
                         : formatQuantity(netOrderCalc.netQtyToOrder, selected.unit)}
                     </span>
                   </div>
                   <div className="py-2 flex items-center justify-between gap-2">
-                    <span className="text-[#5E5C56]">Est. Net Order Value</span>
+                    <span className="text-[#5E5C56]">Est. Order Value</span>
                     <span className="font-mono tabular-nums font-medium text-[#1C1C1A]">
                       {formatCurrency(netOrderCalc.netOrderValue, currencySymbol)}
                     </span>
@@ -564,7 +577,7 @@ export function CoverDaysModule({
 
               <div className="pt-3 border-t border-[#EFECE5]">
                 <div className="text-[11px] font-medium text-[#0F766E] mb-1">
-                  Calculation Basis
+                  How This Is Calculated
                 </div>
                 <p className="text-xs leading-relaxed text-[#3A3935]">
                   {selected.replenishmentNote}
@@ -580,14 +593,14 @@ export function CoverDaysModule({
         <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-col md:flex-row md:items-center md:justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-[#1C1C1A]">
-              {data.coverDays}-Day Stock Requirement Sheet — {data.selectedStoreName}
+              {data.coverDays}-Day Stock Plan — {data.selectedStoreName}
             </h3>
             <p className="text-xs text-[#5E5C56] mt-0.5">
               {formatNumber(data.summary.totalProducts)} products · Est. total stock value:{' '}
               <span className="font-mono tabular-nums font-medium text-[#1C1C1A]">
                 {formatCurrency(data.summary.totalEstimatedValue, currencySymbol)}
               </span>{' '}
-              · Click any product row to inspect its horizon ladder &amp; net order calculator.
+              · Click any row to see its days chart and order calculator.
             </p>
           </div>
 
@@ -603,16 +616,20 @@ export function CoverDaysModule({
               />
             </div>
 
-            <select
+            <SearchableSelect
+              ariaLabel="Filter by trend direction"
               value={trendFilter}
-              onChange={(e) => setTrendFilter(e.target.value as 'ALL' | ForecastTrendLabel)}
-              className="text-xs bg-white border border-[#C6C1B5] rounded-lg px-2.5 py-1 text-[#1C1C1A] focus:outline-none focus:border-[#1C1C1A]"
-            >
-              <option value="ALL">All Trends</option>
-              <option value="Growing">Growing ({data.summary.growingCount})</option>
-              <option value="Stable">Stable ({data.summary.stableCount})</option>
-              <option value="Softening">Softening ({data.summary.softeningCount})</option>
-            </select>
+              onChange={(val) => setTrendFilter(val as 'ALL' | ForecastTrendLabel)}
+              options={[
+                { value: 'ALL', label: 'All Directions' },
+                { value: 'Growing', label: `Going Up (${data.summary.growingCount})` },
+                { value: 'Stable', label: `Steady (${data.summary.stableCount})` },
+                { value: 'Softening', label: `Slowing Down (${data.summary.softeningCount})` },
+              ]}
+              searchPlaceholder="Search direction..."
+              variant="compact"
+              className="w-[175px]"
+            />
 
             <ExportXlsxButton
               list="cover-days-requirement"
@@ -629,11 +646,11 @@ export function CoverDaysModule({
             <thead className="sticky top-0 z-10">
               <tr className="border-b border-[#DDD9CE] bg-[#FAF9F5] text-xs font-medium text-[#5E5C56]">
                 <th className="py-2.5 px-4">Product</th>
-                <th className="py-2.5 px-3 text-right">Observed Qty</th>
+                <th className="py-2.5 px-3 text-right">Past Qty Sold</th>
                 <th className="py-2.5 px-3 text-right">Daily Avg</th>
-                <th className="py-2.5 px-3 text-right">Trend</th>
-                <th className="py-2.5 px-3 text-right">Base ({data.coverDays}d)</th>
-                <th className="py-2.5 px-3 text-right">Safety Buffer</th>
+                <th className="py-2.5 px-3 text-right">Direction</th>
+                <th className="py-2.5 px-3 text-right">Normal ({data.coverDays}d)</th>
+                <th className="py-2.5 px-3 text-right">Safety Stock</th>
                 <th className="py-2.5 px-3 text-right">Qty Needed ({data.coverDays}d)</th>
                 <th className="py-2.5 px-4 text-right">Est. Value</th>
               </tr>
@@ -662,7 +679,7 @@ export function CoverDaysModule({
                         )}
                       </div>
                       <div className="text-xs text-[#5E5C56]">
-                        {p.category} · {p.activeSellingDays}/{p.observedDays} active days
+                        {p.category} · {p.activeSellingDays}/{p.observedDays} selling days
                       </div>
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-[#5E5C56]">
@@ -673,7 +690,7 @@ export function CoverDaysModule({
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs font-medium">
                       <span className={trendTextClass(p.trend)}>
-                        {p.trend} ({p.momentumPct >= 0 ? '+' : ''}
+                        {friendlyTrendLabel(p.trend)} ({p.momentumPct >= 0 ? '+' : ''}
                         {p.momentumPct.toFixed(1)}%)
                       </span>
                     </td>

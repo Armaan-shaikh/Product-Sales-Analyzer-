@@ -16,7 +16,6 @@ import {
   Box,
   MapPin,
   PlusCircle,
-  Search,
   Store,
 } from 'lucide-react';
 import type {
@@ -33,6 +32,7 @@ import {
   formatQuantity,
 } from '../lib/format.ts';
 import { ExportXlsxButton } from './ExportXlsxButton.tsx';
+import { SearchableSelect } from './SearchableSelect.tsx';
 
 interface RecommendationModuleProps {
   overview: WorkspaceOverview;
@@ -65,7 +65,6 @@ export function RecommendationModule({
   });
 
   const [productCatalog, setProductCatalog] = useState<ProductListItem[]>([]);
-  const [productSearch, setProductSearch] = useState('');
   const [selectedProductId, setSelectedProductId] = useState<string>(initialProductId || '');
   const [data, setData] = useState<RecommendationResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -131,16 +130,25 @@ export function RecommendationModule({
     };
   }, [mode, region, selectedStore, selectedProductId]);
 
-  const filteredCatalog = useMemo(() => {
-    const q = productSearch.trim().toLowerCase();
-    if (!q) return productCatalog;
-    return productCatalog.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        p.productId.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q),
-    );
-  }, [productCatalog, productSearch]);
+  const storeOptions = useMemo(
+    () =>
+      storesInRegion.map((s) => ({
+        value: s.storeKey,
+        label: s.storeName,
+        hint: s.region,
+      })),
+    [storesInRegion],
+  );
+
+  const productOptions = useMemo(
+    () =>
+      productCatalog.map((p) => ({
+        value: p.productId,
+        label: p.name,
+        hint: `${p.category} · ${p.productId}`,
+      })),
+    [productCatalog],
+  );
 
   const storeView = data?.mode === 'store' ? data.storeView : undefined;
   const productView = data?.mode === 'product' ? data.productView : undefined;
@@ -192,7 +200,7 @@ export function RecommendationModule({
             }`}
           >
             <Store className="w-3.5 h-3.5" />
-            <span>By Store (Buy More vs Drop)</span>
+            <span>By Store (What to Buy More vs Cut)</span>
           </button>
           <button
             type="button"
@@ -204,7 +212,7 @@ export function RecommendationModule({
             }`}
           >
             <Box className="w-3.5 h-3.5" />
-            <span>By Product (Regions &amp; Stores)</span>
+            <span>By Product (Where to Send More vs Less)</span>
           </button>
         </div>
 
@@ -214,45 +222,37 @@ export function RecommendationModule({
               htmlFor="rec-store-select"
               className="text-xs font-medium text-[#5E5C56]"
             >
-              Select Store:
+              Store:
             </label>
-            <select
+            <SearchableSelect
               id="rec-store-select"
+              ariaLabel="Select store for recommendations"
               value={selectedStore}
-              onChange={(e) => setSelectedStore(e.target.value)}
-              className="text-sm font-medium text-[#1C1C1A] bg-[#FAF9F5] border border-[#C6C1B5] rounded-lg px-3 py-1.5 max-w-[300px] focus:outline-none focus:border-[#1C1C1A]"
-            >
-              {storesInRegion.map((s) => (
-                <option key={s.storeKey} value={s.storeKey}>
-                  {s.storeName} ({s.region})
-                </option>
-              ))}
-            </select>
+              onChange={setSelectedStore}
+              options={storeOptions}
+              searchPlaceholder="Search store..."
+              variant="compact"
+              className="w-[260px]"
+            />
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[#5E5C56] absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={productSearch}
-                onChange={(e) => setProductSearch(e.target.value)}
-                placeholder="Filter products..."
-                className="pl-8 pr-3 py-1.5 text-xs bg-[#FAF9F5] border border-[#C6C1B5] rounded-lg w-44 focus:outline-none focus:border-[#1C1C1A]"
-              />
-            </div>
-            <select
-              aria-label="Select product for regional and store recommendations"
-              value={selectedProductId}
-              onChange={(e) => setSelectedProductId(e.target.value)}
-              className="text-sm font-medium text-[#1C1C1A] bg-[#FAF9F5] border border-[#C6C1B5] rounded-lg px-3 py-1.5 max-w-[300px] focus:outline-none focus:border-[#1C1C1A]"
+            <label
+              htmlFor="rec-product-select"
+              className="text-xs font-medium text-[#5E5C56]"
             >
-              {filteredCatalog.map((p) => (
-                <option key={p.productId} value={p.productId}>
-                  {p.name} ({p.category})
-                </option>
-              ))}
-            </select>
+              Product:
+            </label>
+            <SearchableSelect
+              id="rec-product-select"
+              ariaLabel="Select product for regional and store recommendations"
+              value={selectedProductId}
+              onChange={setSelectedProductId}
+              options={productOptions}
+              searchPlaceholder="Search product..."
+              variant="compact"
+              className="w-[300px]"
+            />
           </div>
         )}
       </div>
@@ -273,37 +273,37 @@ export function RecommendationModule({
               </div>
               <div className="text-xs text-[#5E5C56] mt-0.5 font-mono tabular-nums">
                 {storeView.region} · {formatCurrency(storeView.storeTotalRevenue, currencySymbol)} ·{' '}
-                {formatNumber(storeView.storeTotalOrders)} orders
+                {formatNumber(storeView.storeTotalOrders)} bills
               </div>
             </div>
 
             <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-              <div className="text-xs text-[#5E5C56]">Prioritize Buying More</div>
+              <div className="text-xs text-[#5E5C56]">Buy More of These</div>
               <div className="text-2xl font-mono tabular-nums font-semibold text-[#0F766E] mt-1">
                 {storeView.prioritizeBuyMore.length}
               </div>
               <div className="text-xs text-[#5E5C56] mt-0.5">
-                high-velocity core &amp; growing SKUs
+                fast-selling &amp; growing products
               </div>
             </div>
 
             <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-              <div className="text-xs text-[#5E5C56]">Regional Winners to Add</div>
+              <div className="text-xs text-[#5E5C56]">Good Sellers to Add</div>
               <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
                 {storeView.introduceOpportunities.length}
               </div>
               <div className="text-xs text-[#5E5C56] mt-0.5">
-                proven in {storeView.region}, missing here
+                selling well in {storeView.region}, missing here
               </div>
             </div>
 
             <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-              <div className="text-xs text-[#5E5C56]">Drop or Reduce Stock</div>
+              <div className="text-xs text-[#5E5C56]">Cut or Stop Ordering</div>
               <div className="text-2xl font-mono tabular-nums font-semibold text-[#B91C1C] mt-1">
                 {storeView.dropOrReduce.length}
               </div>
               <div className="text-xs text-[#5E5C56] mt-0.5">
-                slow movers, shrinking or margin-eroding
+                slow sellers, dropping, or heavy discounts
               </div>
             </div>
           </div>
@@ -314,21 +314,21 @@ export function RecommendationModule({
               <div className="px-5 py-3.5 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                    Store Assortment Priority Map — Top Buy-More vs Drop Candidates
+                    Product Priority — Top Buy-More vs Cut List
                   </h3>
                   <p className="text-xs text-[#5E5C56] mt-0.5">
-                    100-point composite score combining sales velocity (35%), order reach &amp;
-                    active-day consistency (25%), trend momentum (20%), and margin health (20%).
+                    Score out of 100 based on sales speed, how often customers buy it, recent trend,
+                    and discount level.
                   </p>
                 </div>
                 <div className="flex items-center gap-4 text-xs text-[#5E5C56]">
                   <span className="inline-flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-xs bg-[#0F766E]" />
-                    Buy More Priority
+                    Buy More
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-xs bg-[#B91C1C]" />
-                    Drop / Reduce Candidate
+                    Cut or Stop
                   </span>
                 </div>
               </div>
@@ -405,11 +405,11 @@ export function RecommendationModule({
                 <ArrowUpCircle className="w-4 h-4 text-[#0F766E]" />
                 <div>
                   <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                    Prioritize Buying More — {storeView.storeName}
+                    Products to Buy More — {storeView.storeName}
                   </h3>
                   <p className="text-xs text-[#5E5C56]">
-                    Products with strong basket frequency, steady daily demand, and healthy margins
-                    that deserve higher stock priority.
+                    Items customers buy often with steady demand and good margins that should stay
+                    well-stocked.
                   </p>
                 </div>
               </div>
@@ -426,12 +426,12 @@ export function RecommendationModule({
                 <thead>
                   <tr className="border-b border-[#DDD9CE] bg-[#FAF9F5] text-xs font-medium text-[#5E5C56]">
                     <th className="py-2.5 px-4">Product</th>
-                    <th className="py-2.5 px-3">Suggested Action</th>
+                    <th className="py-2.5 px-3">What to Do</th>
                     <th className="py-2.5 px-3 text-right">Score</th>
                     <th className="py-2.5 px-3 text-right">Store Sales</th>
-                    <th className="py-2.5 px-3 text-right">Order Reach</th>
-                    <th className="py-2.5 px-3 text-right">Momentum</th>
-                    <th className="py-2.5 px-4">Why Prioritize</th>
+                    <th className="py-2.5 px-3 text-right">% of Bills</th>
+                    <th className="py-2.5 px-3 text-right">Recent Change</th>
+                    <th className="py-2.5 px-4">Why Buy More</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EFECE5]">
@@ -482,11 +482,10 @@ export function RecommendationModule({
                 <PlusCircle className="w-4 h-4 text-[#0F766E]" />
                 <div>
                   <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                    Proven {storeView.region} Winners Missing in {storeView.storeName}
+                    Popular {storeView.region} Products Not in {storeView.storeName}
                   </h3>
                   <p className="text-xs text-[#5E5C56]">
-                    Top-selling products in sibling stores across {storeView.region} that recorded
-                    zero sales in this outlet.
+                    Top-selling items in nearby {storeView.region} stores that had zero sales here.
                   </p>
                 </div>
               </div>
@@ -495,9 +494,9 @@ export function RecommendationModule({
                   <thead>
                     <tr className="border-b border-[#DDD9CE] bg-[#FAF9F5] text-xs font-medium text-[#5E5C56]">
                       <th className="py-2.5 px-4">Product</th>
-                      <th className="py-2.5 px-3">Action</th>
-                      <th className="py-2.5 px-3 text-right">Sibling Store Avg</th>
-                      <th className="py-2.5 px-4">Why Introduce</th>
+                      <th className="py-2.5 px-3">What to Do</th>
+                      <th className="py-2.5 px-3 text-right">Avg Sales Elsewhere</th>
+                      <th className="py-2.5 px-4">Why Add It</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#EFECE5]">
@@ -533,11 +532,11 @@ export function RecommendationModule({
                 <ArrowDownCircle className="w-4 h-4 text-[#B91C1C]" />
                 <div>
                   <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                    Products to Drop or Reduce — {storeView.storeName}
+                    Products to Cut or Stop — {storeView.storeName}
                   </h3>
                   <p className="text-xs text-[#5E5C56]">
-                    Low-velocity, infrequently sold, declining, or margin-diluting products freeing
-                    up shelf space and working capital.
+                    Slow-moving, rarely bought, or heavily discounted items that tie up shelf space
+                    and cash.
                   </p>
                 </div>
               </div>
@@ -551,7 +550,7 @@ export function RecommendationModule({
 
             {storeView.dropOrReduce.length === 0 ? (
               <div className="p-6 text-xs text-[#5E5C56]">
-                No clear drop candidates were flagged in this store.
+                No clear products to drop were found in this store.
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -559,12 +558,12 @@ export function RecommendationModule({
                   <thead>
                     <tr className="border-b border-[#DDD9CE] bg-[#FAF9F5] text-xs font-medium text-[#5E5C56]">
                       <th className="py-2.5 px-4">Product</th>
-                      <th className="py-2.5 px-3">Suggested Action</th>
+                      <th className="py-2.5 px-3">What to Do</th>
                       <th className="py-2.5 px-3 text-right">Score</th>
                       <th className="py-2.5 px-3 text-right">Store Sales</th>
-                      <th className="py-2.5 px-3 text-right">Active Days</th>
+                      <th className="py-2.5 px-3 text-right">Days Sold</th>
                       <th className="py-2.5 px-3 text-right">Disc / Void</th>
-                      <th className="py-2.5 px-4">Why Drop or Reduce</th>
+                      <th className="py-2.5 px-4">Why Cut or Stop</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#EFECE5]">
@@ -573,7 +572,7 @@ export function RecommendationModule({
                         <td className="py-3 px-4">
                           <div className="font-medium text-[#1C1C1A]">{item.productName}</div>
                           <div className="text-xs text-[#5E5C56]">
-                            {item.category} · {formatNumber(item.storeOrders)} orders
+                            {item.category} · {formatNumber(item.storeOrders)} bills
                           </div>
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap">
@@ -628,35 +627,35 @@ export function RecommendationModule({
             </div>
 
             <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-              <div className="text-xs text-[#5E5C56]">Network Sales &amp; Share</div>
+              <div className="text-xs text-[#5E5C56]">Total Sales &amp; Share</div>
               <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
                 {formatCurrency(productView.networkRevenue, currencySymbol)}
               </div>
               <div className="text-xs text-[#5E5C56] mt-0.5 font-mono tabular-nums">
                 {formatPct(productView.networkAvgSharePct, 2)} avg share ·{' '}
-                {formatNumber(productView.networkOrders)} orders
+                {formatNumber(productView.networkOrders)} bills
               </div>
             </div>
 
             <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-              <div className="text-xs text-[#5E5C56]">Store Presence</div>
+              <div className="text-xs text-[#5E5C56]">Stores Selling This</div>
               <div className="text-2xl font-mono tabular-nums font-semibold text-[#0F766E] mt-1">
                 {productView.activeStores} / {productView.totalStores}
               </div>
               <div className="text-xs text-[#5E5C56] mt-0.5">
-                active outlets carrying this product
+                stores currently carrying this item
               </div>
             </div>
 
             <div className="bg-white border border-[#DDD9CE] rounded-xl p-4">
-              <div className="text-xs text-[#5E5C56]">Store Rebalancing Plan</div>
+              <div className="text-xs text-[#5E5C56]">Store Stock Changes</div>
               <div className="text-2xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
                 <span className="text-[#0F766E]">+{productView.storesMore.length}</span>{' '}
                 <span className="text-[#5E5C56] text-base">/</span>{' '}
                 <span className="text-[#B91C1C]">-{productView.storesLess.length}</span>
               </div>
               <div className="text-xs text-[#5E5C56] mt-0.5">
-                stores to increase vs stores to trim
+                stores to send more vs stores to trim
               </div>
             </div>
           </div>
@@ -668,12 +667,11 @@ export function RecommendationModule({
                 <MapPin className="w-4 h-4 text-[#0F766E]" />
                 <div>
                   <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                    Regional Stock Allocation — {productView.productName}
+                    How Each Region Sells This — {productView.productName}
                   </h3>
                   <p className="text-xs text-[#5E5C56]">
-                    Demand Index compares each region&apos;s share of this product against the
-                    network baseline (1.00× = average; above 1.15× = send more stock; below 0.85× =
-                    send less).
+                    Compares how well this product sells in each region versus the company average
+                    (1.00× = average; above 1.15× = send more stock; below 0.85× = send less).
                   </p>
                 </div>
               </div>
@@ -709,7 +707,7 @@ export function RecommendationModule({
                       stroke="#1C1C1A"
                       strokeDasharray="4 4"
                       label={{
-                        value: 'Network Avg (1.0×)',
+                        value: 'Company Avg (1.0×)',
                         position: 'insideTopRight',
                         fill: '#5E5C56',
                         fontSize: 10,
@@ -723,10 +721,10 @@ export function RecommendationModule({
                           <div className="bg-white border border-[#C6C1B5] rounded-lg px-3 py-2 shadow-sm text-xs space-y-1">
                             <div className="font-semibold text-[#1C1C1A]">{row.region}</div>
                             <div className="font-mono tabular-nums">
-                              Demand Index: <strong>{row.demandIndex.toFixed(2)}×</strong>
+                              Sales vs Avg: <strong>{row.demandIndex.toFixed(2)}×</strong>
                             </div>
                             <div>
-                              Action: <strong>{row.action}</strong> ({row.suggestedChange})
+                              What to Do: <strong>{row.action}</strong> ({row.suggestedChange})
                             </div>
                             <div className="font-mono tabular-nums text-[#5E5C56]">
                               Sales: {formatCurrency(row.revenue, currencySymbol)}
@@ -759,11 +757,11 @@ export function RecommendationModule({
                 <thead>
                   <tr className="border-b border-[#DDD9CE] bg-[#FAF9F5] text-xs font-medium text-[#5E5C56]">
                     <th className="py-2.5 px-4">Region</th>
-                    <th className="py-2.5 px-3">Recommendation</th>
-                    <th className="py-2.5 px-3 text-right">Demand Index</th>
+                    <th className="py-2.5 px-3">What to Do</th>
+                    <th className="py-2.5 px-3 text-right">Sales vs Avg</th>
                     <th className="py-2.5 px-3 text-right">Sales</th>
-                    <th className="py-2.5 px-3 text-right">Store Coverage</th>
-                    <th className="py-2.5 px-4">Reasoning</th>
+                    <th className="py-2.5 px-3 text-right">Stores Selling</th>
+                    <th className="py-2.5 px-4">Why</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EFECE5]">
@@ -814,10 +812,10 @@ export function RecommendationModule({
                   <ArrowUpCircle className="w-4 h-4 text-[#0F766E]" />
                   <div>
                     <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                      Stores That Should Have MORE
+                      Stores That Should Get MORE
                     </h3>
                     <p className="text-xs text-[#5E5C56]">
-                      Over-indexing outlets &amp; high-traffic stores not yet carrying this SKU.
+                      Stores where this sells fast, plus busy stores not yet carrying it.
                     </p>
                   </div>
                 </div>
@@ -832,7 +830,7 @@ export function RecommendationModule({
 
               {productView.storesMore.length === 0 ? (
                 <div className="p-6 text-xs text-[#5E5C56]">
-                  Demand for this product is evenly balanced across active stores.
+                  Sales for this product are balanced across active stores.
                 </div>
               ) : (
                 <div className="divide-y divide-[#EFECE5]">
@@ -852,7 +850,7 @@ export function RecommendationModule({
                             {s.action} ({s.suggestedChange})
                           </div>
                           <div className="text-xs font-mono tabular-nums text-[#5E5C56]">
-                            {s.demandIndex > 0 ? `${s.demandIndex.toFixed(2)}× avg` : 'Not stocked'} ·{' '}
+                            {s.demandIndex > 0 ? `${s.demandIndex.toFixed(2)}× avg` : 'Not sold here'} ·{' '}
                             {formatCurrency(s.revenue, currencySymbol)}
                           </div>
                         </div>
@@ -870,17 +868,17 @@ export function RecommendationModule({
                 <ArrowDownCircle className="w-4 h-4 text-[#B91C1C]" />
                 <div>
                   <h3 className="text-sm font-semibold text-[#1C1C1A]">
-                    Stores That Should Have LESS
+                    Stores That Should Get LESS
                   </h3>
                   <p className="text-xs text-[#5E5C56]">
-                    Under-indexing outlets where stock sits slower or requires heavy markdowns.
+                    Stores where stock sells slowly or needs heavy discounts.
                   </p>
                 </div>
               </div>
 
               {productView.storesLess.length === 0 ? (
                 <div className="p-6 text-xs text-[#5E5C56]">
-                  No underperforming stores were flagged for reduction.
+                  No stores were found that need less stock.
                 </div>
               ) : (
                 <div className="divide-y divide-[#EFECE5]">

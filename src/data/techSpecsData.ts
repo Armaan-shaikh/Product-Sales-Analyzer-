@@ -823,15 +823,15 @@ export const MODULE_FORMULAS: ModuleFormulaGroup[] = [
   },
   {
     index: '11',
-    module: 'Prediction (50-Day & 6-Month Store-Product Forecast)',
-    endpoint: 'GET /api/analytics/prediction',
+    module: 'Prediction (Custom 1–365 Day Store-Product Forecast)',
+    endpoint: 'GET /api/analytics/prediction?forecastDays=30',
     sourceFile: 'server/store.ts (getPrediction) · server/ingest.ts',
-    summary: 'Zero-cost local Holt damped-trend time-series engine combining 5-bucket intra-month OLS momentum, normalized store weekday seasonality, and uncertainty bands with plain-English What/Why/When/How/What-Will narratives.',
+    summary: 'Zero-cost local Holt damped-trend time-series engine combining 5-bucket intra-month OLS momentum, normalized store weekday seasonality, and uncertainty bands across any chosen 1–365 day window (7d–90d presets or typed custom days) with plain-English What/Why/When/How/What-Next explanations.',
     formulas: [
       {
         name: '5-Bucket OLS Momentum Slope',
         expression: 'Buckets B_0..B_4 = 6-day intra-month SKU revenue buckets\nOLS_Slope = Σ(t_i - t̄)(B_i - B̄) / Σ(t_i - t̄)²\nMomentum% = clamp(((4 × OLS_Slope) / B̄) × 100, -28%, +35%)',
-        notes: 'Clamped to prevent short-term spikes or stockouts from causing runaway 6-month extrapolations.',
+        notes: 'Clamped to prevent short-term spikes or stockouts from causing runaway extrapolations.',
       },
       {
         name: 'Store Weekday Seasonality Index',
@@ -839,18 +839,18 @@ export const MODULE_FORMULAS: ModuleFormulaGroup[] = [
         notes: 'Captures weekend vs. weekday shopping rhythms unique to each selected store.',
       },
       {
-        name: 'Holt Damped-Trend Daily Forecast (h = 1..180 days)',
+        name: 'Holt Damped-Trend Daily Forecast (h = 1..forecastDays, up to 365 days)',
         expression: 'DampFactor(h) = Σ_{k=1..h} φ^k   with φ = 0.96/day\nDailyForecast(h) = max(0, DailyBaseline × (1 + DailySlope × DampFactor(h))) × W(weekday(h))',
-        notes: '50-day forecast sums h = 1..50; 6-month forecast aggregates h = 1..180 into 6 forward 30-day months.',
+        notes: 'Sums h = 1..forecastDays (e.g. 7d, 15d, 30d, 45d, 60d, 90d, or any custom day count up to 365).',
       },
       {
         name: 'Confidence Score & Low/High Uncertainty Band',
         expression: 'Confidence% = clamp(45 + 25×(ActiveDays/ObservedDays) + 18×min(1, Orders/25) + 8×Consistency, 45, 92)\nHalfWidth(h) = (0.14 + (1 - Confidence/100)×0.32) × (1 + 0.35 × sqrt(h / 180))',
-        notes: 'Band widens smoothly over longer horizons (6 months wider than 50 days) and tighter for steady daily staples.',
+        notes: 'Band widens smoothly over longer forecast windows and tightens for steady daily staples.',
       },
       {
-        name: 'Deterministic Plain-English 5-Part Narrative',
-        expression: 'Templates populated locally from observed metrics: What (baseline & share), Why (momentum & basket reach), When (peak weekday & reorder lead), How (local Holt + seasonality), What Will (50d & 6m ranges)',
+        name: 'Deterministic Plain-English 5-Part Explanation',
+        expression: 'Templates populated locally from observed metrics: What (baseline & share), Why (momentum & bill reach), When (best day & reorder lead), How (local trend + weekday pattern), What Next (selected forecastDays range)',
         notes: '100% deterministic TypeScript templates — $0.00 API cost and zero external LLM dependency.',
       },
     ],
