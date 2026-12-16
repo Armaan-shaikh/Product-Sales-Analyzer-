@@ -287,9 +287,18 @@ export function ProductComparisonModule({
       ) : mode === 'products' ? (
         <>
           <div className="bg-white border border-[#DDD9CE] rounded-xl p-5">
-            <h3 className="text-sm font-semibold text-[#1C1C1A] mb-4">
-              Sales Comparison Across Selected Products
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <h3 className="text-sm font-semibold text-[#1C1C1A]">
+                Sales Comparison Across Selected Products
+              </h3>
+              <ExportXlsxButton
+                list="comparison-products"
+                region={region}
+                store={store}
+                label="Download Graph"
+                extraParams={{ productIds: selectedIds.join(',') }}
+              />
+            </div>
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={data.products} margin={{ top: 8, right: 16, left: 0, bottom: 16 }}>
@@ -493,6 +502,7 @@ interface TopOfStoreModuleProps {
   store: string;
   defaultTopN: number;
   defaultBottomN: number;
+  initialTopN?: { count: number; nonce: number } | null;
   currencySymbol: string;
   onScopeChange: (nextRegion: string, nextStore: string) => void;
   onSelectProduct: (productId: string) => void;
@@ -504,17 +514,26 @@ export function TopOfStoreModule({
   store,
   defaultTopN,
   defaultBottomN,
+  initialTopN,
   currencySymbol,
   onScopeChange,
   onSelectProduct,
 }: TopOfStoreModuleProps) {
   const [category, setCategory] = useState('ALL');
   const [subCategory, setSubCategory] = useState('ALL');
-  const [topN, setTopN] = useState(defaultTopN);
+  const [topN, setTopN] = useState(() =>
+    initialTopN ? Math.min(100, Math.max(10, initialTopN.count)) : defaultTopN,
+  );
   const [bottomN, setBottomN] = useState(defaultBottomN);
   const [metric, setMetric] = useState<'revenue' | 'quantity' | 'orders'>('revenue');
   const [data, setData] = useState<TopOfStoreResponse | null>(null);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (initialTopN) {
+      setTopN(Math.min(100, Math.max(10, initialTopN.count)));
+    }
+  }, [initialTopN]);
 
   const visibleStores = useMemo(
     () => (region === 'ALL' ? overview.stores : overview.stores.filter((s) => s.region === region)),
@@ -564,10 +583,13 @@ export function TopOfStoreModule({
 
   const topNOptions = useMemo(
     () => [
+      { value: '10', label: 'Top 10' },
       { value: '20', label: 'Top 20' },
       { value: '25', label: 'Top 25' },
       { value: '30', label: 'Top 30' },
       { value: '50', label: 'Top 50' },
+      { value: '75', label: 'Top 75' },
+      { value: '100', label: 'Top 100' },
     ],
     [],
   );

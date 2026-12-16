@@ -147,13 +147,22 @@ export function ProductSalesModule({
       {/* Charts Row: Daily Trend + Regional Comparison */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 bg-white border border-[#DDD9CE] rounded-xl p-5">
-          <div className="flex items-baseline justify-between mb-4">
-            <h3 className="text-sm font-semibold text-[#1C1C1A]">
-              Daily Sales Trend
-            </h3>
-            <span className="text-xs font-mono text-[#5E5C56]">
-              {data.dailyTrend.length} days
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div>
+              <h3 className="text-sm font-semibold text-[#1C1C1A]">
+                Daily Sales Trend
+              </h3>
+              <span className="text-xs font-mono text-[#5E5C56]">
+                {data.dailyTrend.length} days
+              </span>
+            </div>
+            <ExportXlsxButton
+              list="sales-daily-trend"
+              region={region}
+              store={store}
+              label="Download Graph"
+              extraParams={{ category }}
+            />
           </div>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
@@ -199,13 +208,22 @@ export function ProductSalesModule({
         </div>
 
         <div className="lg:col-span-5 bg-white border border-[#DDD9CE] rounded-xl p-5">
-          <div className="flex items-baseline justify-between mb-4">
-            <h3 className="text-sm font-semibold text-[#1C1C1A]">
-              Sales by Region
-            </h3>
-            <span className="text-xs font-mono text-[#5E5C56]">
-              {data.regionComparison.length} region{data.regionComparison.length === 1 ? '' : 's'}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div>
+              <h3 className="text-sm font-semibold text-[#1C1C1A]">
+                Sales by Region
+              </h3>
+              <span className="text-xs font-mono text-[#5E5C56]">
+                {data.regionComparison.length} region{data.regionComparison.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            <ExportXlsxButton
+              list="sales-by-region"
+              region={region}
+              store={store}
+              label="Download Graph"
+              extraParams={{ category }}
+            />
           </div>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">

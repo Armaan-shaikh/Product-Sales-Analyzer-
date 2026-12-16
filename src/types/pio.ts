@@ -444,6 +444,48 @@ export interface PredictionResponse {
     lowQuantity: number | null;
     highQuantity: number | null;
   }>;
+  analysisBreakdown?: {
+    reliability: {
+      basePoints: number;
+      coveragePoints: number;
+      orderPoints: number;
+      stabilityPenaltyPoints: number;
+      rawScore: number;
+      finalPct: number;
+      scaleMin: number;
+      scaleMax: number;
+      thresholds: {
+        highMin: number;
+        moderateMin: number;
+      };
+    };
+    momentum: {
+      rawMomentumPct: number;
+      scaleMinPct: number;
+      scaleMaxPct: number;
+      runRateDeltaPct: number;
+      directionThresholdPct: number;
+      dampingFactor: number;
+      multiplierMin: number;
+      multiplierMax: number;
+    };
+    rangeBand: {
+      base50dBandPct: number;
+      base50dMinPct: number;
+      base50dMaxPct: number;
+      activeDaysBandPct: number;
+      activeDaysMinPct: number;
+      activeDaysMaxPct: number;
+    };
+    weekdayPattern: {
+      peakDay: string;
+      peakMultiplier: number;
+      quietDay: string;
+      quietMultiplier: number;
+      capMin: number;
+      capMax: number;
+    };
+  } | null;
   series6Months: Array<{
     monthKey: string;
     label: string;
@@ -939,7 +981,10 @@ export type ExportListId =
   | 'loaded-datasets'
   | 'product-catalog'
   | 'product-store-breakdown'
+  | 'product-daily-trend'
   | 'ranked-product-sales'
+  | 'sales-daily-trend'
+  | 'sales-by-region'
   | 'contribution-products'
   | 'contribution-categories'
   | 'contribution-subcategories'
@@ -956,15 +1001,20 @@ export type ExportListId =
   | 'timing-by-date'
   | 'timing-by-weekday'
   | 'timing-by-hour'
+  | 'timing-heatmap'
   | 'data-checks-inconsistent'
   | 'data-checks-flagged'
+  | 'prediction-chart'
   | 'prediction-products'
+  | 'recommendation-store-priority'
   | 'recommendation-store-buy'
   | 'recommendation-store-drop'
   | 'recommendation-product-regions'
   | 'recommendation-product-stores'
+  | 'cover-days-ladder'
   | 'cover-days-requirement'
   | 'stock-alerts'
+  | 'stock-store-risk'
   | 'stock-transfer-plan'
   | 'stock-full-snapshot'
   | 'stock-dead-stock';

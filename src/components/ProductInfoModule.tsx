@@ -440,13 +440,22 @@ export function ProductInfoModule({
               {/* Daily Trend Chart */}
               {detail.dailyTrend.length > 0 && (
                 <div className="bg-white border border-[#DDD9CE] rounded-xl p-5">
-                  <div className="flex items-center justify-between mb-4">
-                    <h4 className="text-sm font-semibold text-[#1C1C1A]">
-                      Daily Sales Trend — {detail.product.name}
-                    </h4>
-                    <span className="text-xs font-mono text-[#5E5C56]">
-                      {detail.dailyTrend.length} active days
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <div>
+                      <h4 className="text-sm font-semibold text-[#1C1C1A]">
+                        Daily Sales Trend — {detail.product.name}
+                      </h4>
+                      <span className="text-xs font-mono text-[#5E5C56]">
+                        {detail.dailyTrend.length} active days
+                      </span>
+                    </div>
+                    <ExportXlsxButton
+                      list="product-daily-trend"
+                      region={region}
+                      store={store}
+                      label="Download Graph"
+                      extraParams={{ productId: detail.product.productId }}
+                    />
                   </div>
                   <div className="h-52">
                     <ResponsiveContainer width="100%" height="100%">

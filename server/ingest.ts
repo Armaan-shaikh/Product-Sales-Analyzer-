@@ -9,6 +9,7 @@ import {
   type CanonicalField,
   getWeekdayInfo,
   isClosedStoreName,
+  isRefVoidOrderId,
   matchHeaders,
   parseNumber,
   parseOrderDate,
@@ -159,6 +160,7 @@ export class SliceBuilder {
 
     const absVoidAmt = Math.abs(row.voidAmount);
     const absVoidQty = Math.abs(row.voidQty);
+    const isRefVoid = isRefVoidOrderId(orderId);
     const isVoid = row.voidFlag > 0 || absVoidQty > 0 || absVoidAmt > 0 || Boolean(row.voidDate);
     const voidAmt = absVoidAmt > 0 ? absVoidAmt : isVoid ? Math.max(0, row.grossSale) : 0;
 
@@ -254,7 +256,7 @@ export class SliceBuilder {
       );
     }
 
-    if (row.discount < 0) {
+    if (row.discount < 0 && !isVoid && !isRefVoid) {
       this.recordIssue(
         'NEGATIVE_DISCOUNT',
         rowNumber,

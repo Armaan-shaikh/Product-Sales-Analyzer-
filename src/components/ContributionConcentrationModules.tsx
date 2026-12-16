@@ -370,6 +370,7 @@ interface ConcentrationModuleProps {
   region: string;
   store: string;
   currencySymbol: string;
+  onOpenTopOfStore?: (topN: number) => void;
 }
 
 type ConcentrationTier = '50' | '80' | '90' | 'tail';
@@ -378,6 +379,7 @@ export function ProductConcentrationModule({
   region,
   store,
   currencySymbol,
+  onOpenTopOfStore,
 }: ConcentrationModuleProps) {
   const [data, setData] = useState<ConcentrationResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -669,23 +671,37 @@ export function ProductConcentrationModule({
           />
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
-          {data.topBuckets.map((b) => (
-            <div key={b.label} className="p-3.5 rounded-lg bg-[#FAF9F5] border border-[#EFECE5]">
-              <div className="text-xs font-medium text-[#5E5C56]">{b.label}</div>
-              <div className="text-xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
-                {formatPct(b.revenueSharePct, 1)}
-              </div>
-              <div className="w-full h-1.5 bg-[#DDD9CE] rounded-full overflow-hidden my-2">
-                <div
-                  className="h-full bg-[#1C1C1A]"
-                  style={{ width: `${Math.min(100, b.revenueSharePct)}%` }}
-                />
-              </div>
-              <div className="text-xs font-mono tabular-nums text-[#5E5C56]">
-                {formatCurrency(b.revenue, currencySymbol)}
-              </div>
-            </div>
-          ))}
+          {data.topBuckets.map((b) => {
+            const parsedCount = Number(b.label.match(/\d+/)?.[0]) || b.count || 10;
+            return (
+              <button
+                key={b.label}
+                type="button"
+                onClick={() => onOpenTopOfStore?.(parsedCount)}
+                className="text-left p-3.5 rounded-lg bg-[#FAF9F5] border border-[#DDD9CE] hover:border-[#1C1C1A] hover:bg-[#EFECE5]/65 transition-colors cursor-pointer group"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <div className="text-xs font-medium text-[#5E5C56]">{b.label}</div>
+                  <ChevronRight className="w-3.5 h-3.5 text-[#5E5C56] group-hover:text-[#1C1C1A] transition-colors" />
+                </div>
+                <div className="text-xl font-mono tabular-nums font-semibold text-[#1C1C1A] mt-1">
+                  {formatPct(b.revenueSharePct, 1)}
+                </div>
+                <div className="w-full h-1.5 bg-[#DDD9CE] rounded-full overflow-hidden my-2">
+                  <div
+                    className="h-full bg-[#1C1C1A]"
+                    style={{ width: `${Math.min(100, b.revenueSharePct)}%` }}
+                  />
+                </div>
+                <div className="text-xs font-mono tabular-nums text-[#5E5C56]">
+                  {formatCurrency(b.revenue, currencySymbol)}
+                </div>
+                <div className="text-[11px] font-medium text-[#0F766E] mt-2">
+                  Open Top {parsedCount} →
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 

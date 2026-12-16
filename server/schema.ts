@@ -519,3 +519,9 @@ export function isClosedStoreName(name: string): boolean {
   return /\(\s*closed\s*\)/i.test(name);
 }
 
+export function isRefVoidOrderId(orderId: string): boolean {
+  const trimmed = String(orderId ?? '').trim().toUpperCase();
+  if (!trimmed) return false;
+  return trimmed.startsWith('REF') || /(?:^|[^A-Z])REF/.test(trimmed);
+}
+

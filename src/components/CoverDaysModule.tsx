@@ -398,7 +398,7 @@ export function CoverDaysModule({
                   shows your {data.coverDays}-day target.
                 </p>
               </div>
-              <div className="flex items-center gap-4 text-xs text-[#5E5C56]">
+              <div className="flex flex-wrap items-center gap-4 text-xs text-[#5E5C56]">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-xs bg-[#0F766E]" />
                   Chosen ({data.coverDays}d)
@@ -411,6 +411,16 @@ export function CoverDaysModule({
                   <span className="w-2.5 h-2.5 rounded-xs bg-[#B45309]/55" />
                   Safety Stock
                 </span>
+                <ExportXlsxButton
+                  list="cover-days-ladder"
+                  region={region}
+                  store={localStore}
+                  label="Download Graph"
+                  extraParams={{
+                    productId: selected.productId,
+                    coverDays: data.coverDays,
+                  }}
+                />
               </div>
             </div>
 

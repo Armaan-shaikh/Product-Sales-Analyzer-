@@ -135,6 +135,7 @@ export default function App() {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isLoadingSample, setIsLoadingSample] = useState(false);
   const [focusedProductId, setFocusedProductId] = useState<string | null>(null);
+  const [focusedTopN, setFocusedTopN] = useState<{ count: number; nonce: number } | null>(null);
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -689,6 +690,10 @@ export default function App() {
               region={region}
               store={store}
               currencySymbol={settings.currencySymbol}
+              onOpenTopOfStore={(count) => {
+                setFocusedTopN({ count, nonce: Date.now() });
+                setActiveModule('top-of-store');
+              }}
             />
           )}
 
@@ -708,6 +713,7 @@ export default function App() {
               store={store}
               defaultTopN={settings.defaultTopN}
               defaultBottomN={settings.defaultBottomN}
+              initialTopN={focusedTopN}
               currencySymbol={settings.currencySymbol}
               onScopeChange={(nextReg, nextStore) => {
                 setRegion(nextReg);

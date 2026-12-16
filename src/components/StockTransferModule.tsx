@@ -1614,15 +1614,29 @@ export function StockTransferModule({
             <div className="space-y-5">
               {storeChartData.length > 0 && (
                 <section className="bg-white border border-[#DDD9CE] rounded-xl p-5">
-                  <div className="mb-4">
-                    <h3 className="font-display text-sm font-semibold text-[#1C1C1A]">
-                      Top Stores Requiring Immediate Transfer (Red) vs Attention (Amber)
-                    </h3>
-                    <p className="text-xs text-[#5E5C56] mt-0.5">
-                      Count of active products at each store falling below ≤ {urgentDays}d cover
-                      (Red) or below {Math.round(coverDays * 0.6)}d cover (Amber) as of{' '}
-                      {data.snapshot.reportDate}.
-                    </p>
+                  <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h3 className="font-display text-sm font-semibold text-[#1C1C1A]">
+                        Top Stores Requiring Immediate Transfer (Red) vs Attention (Amber)
+                      </h3>
+                      <p className="text-xs text-[#5E5C56] mt-0.5">
+                        Count of active products at each store falling below ≤ {urgentDays}d cover
+                        (Red) or below {Math.round(coverDays * 0.6)}d cover (Amber) as of{' '}
+                        {data.snapshot.reportDate}.
+                      </p>
+                    </div>
+                    <ExportXlsxButton
+                      list="stock-store-risk"
+                      region={region}
+                      store={effectiveStore}
+                      label="Download Graph"
+                      extraParams={{
+                        category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
+                        subCategory: subCategoryFilter !== 'ALL' ? subCategoryFilter : undefined,
+                        coverDays,
+                        urgentDays,
+                      }}
+                    />
                   </div>
                   <div className="h-72 w-full">
                     <ResponsiveContainer width="100%" height="100%">

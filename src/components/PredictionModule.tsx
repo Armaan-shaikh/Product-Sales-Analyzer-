@@ -13,6 +13,7 @@ import {
   ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
+  Calculator,
   CalendarDays,
   CalendarRange,
   Search,
@@ -212,6 +213,7 @@ export function PredictionModule({
 
   const selected = data?.selectedProduct || null;
   const explanation = data?.explanation || null;
+  const breakdown = data?.analysisBreakdown || null;
   const activeDays = data?.forecastDays || forecastDays;
 
   const formatMetric = (val: number) =>
@@ -472,6 +474,17 @@ export function PredictionModule({
                 <span className="w-3 h-2.5 bg-[#0F766E]/15 border border-[#0F766E]/30 inline-block rounded-xs" />
                 Expected Low–High Range
               </span>
+              <ExportXlsxButton
+                list="prediction-chart"
+                region={region}
+                store={localStore}
+                label="Download Graph"
+                extraParams={{
+                  productId: selected.productId,
+                  forecastDays: activeDays,
+                  metric,
+                }}
+              />
             </div>
           </div>
 
@@ -747,6 +760,268 @@ export function PredictionModule({
           </table>
         </div>
       </div>
+
+      {/* Bottom Calculation & Thresholds Guide ("How This Prediction Was Worked Out") */}
+      {selected && breakdown && (
+        <section className="bg-white border border-[#DDD9CE] rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-[#DDD9CE] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-2.5">
+              <Calculator className="w-4 h-4 text-[#0F766E] mt-0.5 shrink-0" />
+              <div>
+                <h3 className="text-sm font-semibold text-[#1C1C1A]">
+                  How Every Number Was Worked Out — {selected.productName}
+                </h3>
+                <p className="text-xs text-[#5E5C56] mt-0.5">
+                  Exact score breakdown, scale, lowest/highest caps, and thresholds used to produce
+                  the forecast above.
+                </p>
+              </div>
+            </div>
+            <span className="text-xs font-mono text-[#5E5C56]">
+              Based on {selected.observedDays} days of uploaded data
+            </span>
+          </div>
+
+          <div className="p-5 space-y-5">
+            {/* 1. Reliability % Step-by-Step Breakdown */}
+            <div className="border border-[#DDD9CE] rounded-xl overflow-hidden">
+              <div className="px-4 py-3 bg-[#FAF9F5] border-b border-[#EFECE5] flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-semibold text-[#1C1C1A]">
+                    1. How Reliability Reached {breakdown.reliability.finalPct}% (
+                    {selected.confidenceLabel})
+                  </div>
+                  <div className="text-xs text-[#5E5C56] mt-0.5">
+                    Every product starts at 42 base points, gains points for steady selling days and
+                    bill count, and loses points if sales jump wildly up and down.
+                  </div>
+                </div>
+                <div className="text-xs font-mono tabular-nums bg-white border border-[#DDD9CE] rounded-lg px-3 py-1.5 text-[#1C1C1A]">
+                  Scale: {breakdown.reliability.scaleMin}% (Lowest) to {breakdown.reliability.scaleMax}
+                  % (Highest)
+                </div>
+              </div>
+
+              <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                <div className="bg-[#FAF9F5] border border-[#EFECE5] rounded-lg p-3">
+                  <div className="text-[11px] font-medium text-[#5E5C56]">Starting Base</div>
+                  <div className="text-lg font-mono tabular-nums font-semibold text-[#1C1C1A] mt-0.5">
+                    +{breakdown.reliability.basePoints} pts
+                  </div>
+                  <div className="text-[11px] text-[#5E5C56] mt-1">Fixed starting score</div>
+                </div>
+
+                <div className="bg-[#FAF9F5] border border-[#EFECE5] rounded-lg p-3">
+                  <div className="text-[11px] font-medium text-[#5E5C56]">
+                    Days Sold ({selected.activeSellingDays}/{selected.observedDays} days)
+                  </div>
+                  <div className="text-lg font-mono tabular-nums font-semibold text-[#0F766E] mt-0.5">
+                    +{breakdown.reliability.coveragePoints.toFixed(1)} pts
+                  </div>
+                  <div className="text-[11px] text-[#5E5C56] mt-1">
+                    Min 0 pts · Max +28 pts
+                  </div>
+                </div>
+
+                <div className="bg-[#FAF9F5] border border-[#EFECE5] rounded-lg p-3">
+                  <div className="text-[11px] font-medium text-[#5E5C56]">
+                    Bills Count ({formatNumber(selected.observedOrders)} bills)
+                  </div>
+                  <div className="text-lg font-mono tabular-nums font-semibold text-[#0F766E] mt-0.5">
+                    +{breakdown.reliability.orderPoints.toFixed(1)} pts
+                  </div>
+                  <div className="text-[11px] text-[#5E5C56] mt-1">
+                    Min 0 pts · Max +26 pts
+                  </div>
+                </div>
+
+                <div className="bg-[#FAF9F5] border border-[#EFECE5] rounded-lg p-3">
+                  <div className="text-[11px] font-medium text-[#5E5C56]">
+                    Ups &amp; Downs Penalty
+                  </div>
+                  <div className="text-lg font-mono tabular-nums font-semibold text-[#B45309] mt-0.5">
+                    −{breakdown.reliability.stabilityPenaltyPoints.toFixed(1)} pts
+                  </div>
+                  <div className="text-[11px] text-[#5E5C56] mt-1">
+                    Min 0 pts · Max −11.2 pts
+                  </div>
+                </div>
+
+                <div className="bg-[#F0EFE9] border border-[#C6C1B5] rounded-lg p-3">
+                  <div className="text-[11px] font-medium text-[#1C1C1A]">
+                    Final Reliability Score
+                  </div>
+                  <div className="text-lg font-mono tabular-nums font-semibold text-[#1C1C1A] mt-0.5">
+                    {breakdown.reliability.finalPct}%{' '}
+                    <span className="text-xs font-sans font-normal text-[#5E5C56]">
+                      (raw {breakdown.reliability.rawScore.toFixed(1)})
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#5E5C56] mt-1">
+                    Capped at {breakdown.reliability.scaleMin}%–{breakdown.reliability.scaleMax}%
+                  </div>
+                </div>
+              </div>
+
+              <div className="px-4 py-2.5 bg-[#FAF9F5] border-t border-[#EFECE5] flex flex-wrap items-center gap-x-6 gap-y-1.5 text-xs text-[#5E5C56]">
+                <span className="font-medium text-[#1C1C1A]">Reliability Thresholds:</span>
+                <span>
+                  <strong className="font-mono text-[#0F766E]">
+                    {breakdown.reliability.thresholds.highMin}%–{breakdown.reliability.scaleMax}%
+                  </strong>{' '}
+                  = High
+                </span>
+                <span>
+                  <strong className="font-mono text-[#1C1C1A]">
+                    {breakdown.reliability.thresholds.moderateMin}%–
+                    {breakdown.reliability.thresholds.highMin - 1}%
+                  </strong>{' '}
+                  = Moderate
+                </span>
+                <span>
+                  <strong className="font-mono text-[#B45309]">
+                    {breakdown.reliability.scaleMin}%–
+                    {breakdown.reliability.thresholds.moderateMin - 1}%
+                  </strong>{' '}
+                  = Directional (rough guide)
+                </span>
+              </div>
+            </div>
+
+            {/* 2–5: Other 4 Calculation Parts in Plain English */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* 2. Daily Pace & Tapered Trend */}
+              <div className="border border-[#DDD9CE] rounded-xl p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-sm font-semibold text-[#1C1C1A]">
+                    2. Daily Sales Pace &amp; Future Taper
+                  </h4>
+                  <span className="text-xs font-mono text-[#0F766E]">
+                    {formatCurrency(selected.dailyBaselineRevenue, currencySymbol)}/day base
+                  </span>
+                </div>
+                <p className="text-xs leading-relaxed text-[#3A3935]">
+                  Past daily average equals total past sales (
+                  {formatCurrency(selected.observedRevenue, currencySymbol)}) divided by{' '}
+                  {selected.observedDays} days. Future days follow the recent sales pace while
+                  gently slowing down the trend each day (daily fade factor{' '}
+                  <span className="font-mono font-medium">{breakdown.momentum.dampingFactor}</span>
+                  ) so long estimates stay realistic.
+                </p>
+                <div className="pt-2 border-t border-[#EFECE5] grid grid-cols-2 gap-2 text-[11px] font-mono text-[#5E5C56]">
+                  <div>Lowest multiplier: {breakdown.momentum.multiplierMin}× (−55%)</div>
+                  <div>Highest multiplier: {breakdown.momentum.multiplierMax}× (+65%)</div>
+                </div>
+              </div>
+
+              {/* 3. Sales Direction & Momentum Thresholds */}
+              <div className="border border-[#DDD9CE] rounded-xl p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-sm font-semibold text-[#1C1C1A]">
+                    3. How Sales Direction Was Picked
+                  </h4>
+                  <span className={`text-xs font-mono font-semibold ${trendTextClass(selected.trend)}`}>
+                    {friendlyTrend(selected.trend)} ({breakdown.momentum.runRateDeltaPct >= 0 ? '+' : ''}
+                    {breakdown.momentum.runRateDeltaPct.toFixed(1)}%)
+                  </span>
+                </div>
+                <p className="text-xs leading-relaxed text-[#3A3935]">
+                  Each month is split into 5 six-day blocks (Days 1–6 up to 25–31) to measure
+                  whether recent weeks sold faster or slower than earlier weeks (this item:{' '}
+                  <span className="font-mono font-medium">
+                    {breakdown.momentum.rawMomentumPct >= 0 ? '+' : ''}
+                    {breakdown.momentum.rawMomentumPct}%
+                  </span>
+                  ). Then expected daily sales are compared against past daily sales.
+                </p>
+                <div className="pt-2 border-t border-[#EFECE5] space-y-1 text-[11px] text-[#5E5C56]">
+                  <div className="font-mono">
+                    Momentum cap: {breakdown.momentum.scaleMinPct}% (Lowest) to +
+                    {breakdown.momentum.scaleMaxPct}% (Highest)
+                  </div>
+                  <div>
+                    Thresholds:{' '}
+                    <span className="font-mono text-[#0F766E]">
+                      ≥ +{breakdown.momentum.directionThresholdPct}% Going Up
+                    </span>{' '}
+                    ·{' '}
+                    <span className="font-mono text-[#1C1C1A]">
+                      −{breakdown.momentum.directionThresholdPct}% to +
+                      {breakdown.momentum.directionThresholdPct}% Steady
+                    </span>{' '}
+                    ·{' '}
+                    <span className="font-mono text-[#B91C1C]">
+                      ≤ −{breakdown.momentum.directionThresholdPct}% Slowing Down
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. Low-High Range Band */}
+              <div className="border border-[#DDD9CE] rounded-xl p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-sm font-semibold text-[#1C1C1A]">
+                    4. Low–High Range (±{breakdown.rangeBand.activeDaysBandPct}%)
+                  </h4>
+                  <span className="text-xs font-mono text-[#5E5C56]">
+                    {formatCurrency(expectedLow, currencySymbol)} –{' '}
+                    {formatCurrency(expectedHigh, currencySymbol)}
+                  </span>
+                </div>
+                <p className="text-xs leading-relaxed text-[#3A3935]">
+                  Higher reliability gives a narrower range; lower reliability gives a wider cushion.
+                  Starting from a 50-day spread of{' '}
+                  <span className="font-mono font-medium">
+                    ±{breakdown.rangeBand.base50dBandPct}%
+                  </span>
+                  , it adjusts smoothly for your selected{' '}
+                  <span className="font-mono font-medium">{activeDays} days</span> using{' '}
+                  <span className="font-mono">√({activeDays} ÷ 50)</span>.
+                </p>
+                <div className="pt-2 border-t border-[#EFECE5] grid grid-cols-2 gap-2 text-[11px] font-mono text-[#5E5C56]">
+                  <div>
+                    50d limits: ±{breakdown.rangeBand.base50dMinPct}% min · ±
+                    {breakdown.rangeBand.base50dMaxPct}% max
+                  </div>
+                  <div>
+                    Window limits: ±{breakdown.rangeBand.activeDaysMinPct}% min · ±
+                    {breakdown.rangeBand.activeDaysMaxPct}% max
+                  </div>
+                </div>
+              </div>
+
+              {/* 5. Weekday Busy vs Quiet Pattern */}
+              <div className="border border-[#DDD9CE] rounded-xl p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-sm font-semibold text-[#1C1C1A]">
+                    5. Busy vs Quiet Days of the Week
+                  </h4>
+                  <span className="text-xs font-mono text-[#5E5C56]">
+                    {breakdown.weekdayPattern.peakDay} ({breakdown.weekdayPattern.peakMultiplier}×)
+                  </span>
+                </div>
+                <p className="text-xs leading-relaxed text-[#3A3935]">
+                  Every day of the week gets its own multiplier based on your store&apos;s real
+                  daily sales (busiest day here is{' '}
+                  <strong>{breakdown.weekdayPattern.peakDay}</strong> at{' '}
+                  <span className="font-mono font-medium">
+                    {breakdown.weekdayPattern.peakMultiplier}×
+                  </span>{' '}
+                  average; quietest is <strong>{breakdown.weekdayPattern.quietDay}</strong> at{' '}
+                  <span className="font-mono font-medium">
+                    {breakdown.weekdayPattern.quietMultiplier}×
+                  </span>
+                  ).
+                </p>
+                <div className="pt-2 border-t border-[#EFECE5] grid grid-cols-2 gap-2 text-[11px] font-mono text-[#5E5C56]">
+                  <div>Lowest day cap: {breakdown.weekdayPattern.capMin}× (−28%)</div>
+                  <div>Highest day cap: {breakdown.weekdayPattern.capMax}× (+35%)</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

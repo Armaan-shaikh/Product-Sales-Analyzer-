@@ -227,7 +227,7 @@ export const ISSUE_CATALOG: Record<
   },
   NEGATIVE_DISCOUNT: {
     label: 'Minus Discount Value',
-    description: 'Bill lines where the discount amount is negative.',
+    description: 'Non-void bill lines where the discount amount is negative (excludes REF void bills).',
     severity: 'critical',
   },
   BUNDLE_MISMATCH: {
@@ -1347,7 +1347,7 @@ class AnalyticsStore {
     });
     const filteredRevenue = filtered.reduce((acc, p) => acc + p.totalRevenue, 0);
     const metric = params.metric || 'revenue';
-    const topN = Math.min(Math.max(params.topN || 25, 10), 50);
+    const topN = Math.min(Math.max(params.topN || 25, 10), 100);
     const bottomN = Math.min(Math.max(params.bottomN || 15, 5), 25);
 
     const sorted = [...filtered].sort((a, b) => {
@@ -1621,6 +1621,18 @@ class AnalyticsStore {
     };
 
     const items: ProductStoreForecastItem[] = [];
+    const breakdownMap = new Map<
+      string,
+      {
+        coveragePoints: number;
+        orderPoints: number;
+        stabilityPenaltyPoints: number;
+        rawScore: number;
+        runRateDeltaPct: number;
+        band50Pct: number;
+        bandCustomPct: number;
+      }
+    >();
     for (const rec of mergedPS.values()) {
       const meta = prodMeta.get(rec.productId);
       const activeSellingDays = Math.max(1, popcount32(rec.dayMask));
@@ -1696,6 +1708,21 @@ class AnalyticsStore {
         dailyBaseRev > 0 ? ((avgDailyForecast - dailyBaseRev) / dailyBaseRev) * 100 : 0;
       const trend: ForecastTrendLabel =
         runRateDeltaPct >= 4.5 ? 'Growing' : runRateDeltaPct <= -4.5 ? 'Softening' : 'Stable';
+
+      const coveragePts = coverageRatio * 28;
+      const orderPts = orderSignal * 26;
+      const penaltyPts = cvPenalty * 40;
+      const rawScore = 42 + coveragePts + orderPts - penaltyPts;
+
+      breakdownMap.set(`${rec.storeKey}\x1f${rec.productId}`, {
+        coveragePoints: Number(coveragePts.toFixed(1)),
+        orderPoints: Number(orderPts.toFixed(1)),
+        stabilityPenaltyPoints: Number(penaltyPts.toFixed(1)),
+        rawScore: Number(rawScore.toFixed(1)),
+        runRateDeltaPct: Number(runRateDeltaPct.toFixed(1)),
+        band50Pct: Number((band50Pct * 100).toFixed(1)),
+        bandCustomPct: Number((bandCustomPct * 100).toFixed(1)),
+      });
 
       items.push({
         productId: rec.productId,
@@ -1954,6 +1981,57 @@ class AnalyticsStore {
       };
     }
 
+    const selectedBreakdown = selectedProduct
+      ? breakdownMap.get(`${selectedProduct.storeKey}\x1f${selectedProduct.productId}`)
+      : undefined;
+    const quietWdEntry = wdSorted[wdSorted.length - 1];
+
+    const analysisBreakdown: PredictionResponse['analysisBreakdown'] =
+      selectedProduct && selectedBreakdown
+        ? {
+            reliability: {
+              basePoints: 42,
+              coveragePoints: selectedBreakdown.coveragePoints,
+              orderPoints: selectedBreakdown.orderPoints,
+              stabilityPenaltyPoints: selectedBreakdown.stabilityPenaltyPoints,
+              rawScore: selectedBreakdown.rawScore,
+              finalPct: selectedProduct.confidencePct,
+              scaleMin: 45,
+              scaleMax: 92,
+              thresholds: {
+                highMin: 76,
+                moderateMin: 60,
+              },
+            },
+            momentum: {
+              rawMomentumPct: Number(selectedProduct.momentumPct.toFixed(1)),
+              scaleMinPct: -28,
+              scaleMaxPct: 35,
+              runRateDeltaPct: selectedBreakdown.runRateDeltaPct,
+              directionThresholdPct: 4.5,
+              dampingFactor: PHI,
+              multiplierMin: 0.45,
+              multiplierMax: 1.65,
+            },
+            rangeBand: {
+              base50dBandPct: selectedBreakdown.band50Pct,
+              base50dMinPct: 9,
+              base50dMaxPct: 26,
+              activeDaysBandPct: selectedBreakdown.bandCustomPct,
+              activeDaysMinPct: 8,
+              activeDaysMaxPct: 35,
+            },
+            weekdayPattern: {
+              peakDay: WEEKDAY_NAMES[peakWdIdx] || 'Saturday',
+              peakMultiplier: Number((weekdayMult[peakWdIdx] ?? 1).toFixed(2)),
+              quietDay: WEEKDAY_NAMES[quietWdEntry?.i ?? 0] || 'Monday',
+              quietMultiplier: Number((quietWdEntry?.m ?? 1).toFixed(2)),
+              capMin: 0.72,
+              capMax: 1.35,
+            },
+          }
+        : null;
+
     return {
       scopeLabel: selectedStoreName,
       forecastDays,
@@ -1979,6 +2057,7 @@ class AnalyticsStore {
       series50Days,
       series6Months,
       explanation,
+      analysisBreakdown,
     };
   }
 

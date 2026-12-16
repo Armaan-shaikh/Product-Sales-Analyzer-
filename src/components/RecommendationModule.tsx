@@ -321,7 +321,7 @@ export function RecommendationModule({
                     and discount level.
                   </p>
                 </div>
-                <div className="flex items-center gap-4 text-xs text-[#5E5C56]">
+                <div className="flex flex-wrap items-center gap-4 text-xs text-[#5E5C56]">
                   <span className="inline-flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-xs bg-[#0F766E]" />
                     Buy More
@@ -330,6 +330,12 @@ export function RecommendationModule({
                     <span className="w-2.5 h-2.5 rounded-xs bg-[#B91C1C]" />
                     Cut or Stop
                   </span>
+                  <ExportXlsxButton
+                    list="recommendation-store-priority"
+                    region={region}
+                    store={selectedStore}
+                    label="Download Graph"
+                  />
                 </div>
               </div>
               <div className="p-5 h-[280px] w-full">

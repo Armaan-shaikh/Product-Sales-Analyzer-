@@ -801,7 +801,7 @@ export const MODULE_FORMULAS: ModuleFormulaGroup[] = [
       },
       {
         name: 'Critical Validation Rules (5 Checks)',
-        expression: 'MISSING_PRODUCT_ID: productId == ""\nMISSING_PRODUCT_NAME: productName == ""\nINVALID_QUANTITY: !isVoid AND quantity <= 0\nINVALID_PRICE: mrp <= 0 OR grossSale < 0 OR grossSale > (mrp × quantity × 1.05 + 1)\nNEGATIVE_DISCOUNT: discount < 0',
+        expression: 'MISSING_PRODUCT_ID: productId == ""\nMISSING_PRODUCT_NAME: productName == ""\nINVALID_QUANTITY: !isVoid AND quantity <= 0\nINVALID_PRICE: mrp <= 0 OR grossSale < 0 OR grossSale > (mrp × quantity × 1.05 + 1)\nNEGATIVE_DISCOUNT: !isVoid AND !isRefOrder(orderId) AND discount < 0',
         notes: '5% + 1 currency unit tolerance on Gross Sale vs. MRP × Quantity avoids rounding false positives.',
       },
       {

@@ -523,11 +523,19 @@ export function TimingAnalysisModule({
 
       {/* Weekday × Hour Heatmap */}
       <div className="bg-white border border-[#DDD9CE] rounded-xl p-5 overflow-x-auto">
-        <div className="flex items-baseline justify-between mb-4">
-          <h3 className="text-sm font-semibold text-[#1C1C1A]">
-            Weekday &amp; Hour Rush Grid
-          </h3>
-          <span className="text-xs text-[#5E5C56]">Darker green shows busier hours</span>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <h3 className="text-sm font-semibold text-[#1C1C1A]">
+              Weekday &amp; Hour Rush Grid
+            </h3>
+            <span className="text-xs text-[#5E5C56]">Darker green shows busier hours</span>
+          </div>
+          <ExportXlsxButton
+            list="timing-heatmap"
+            region={region}
+            store={store}
+            label="Download Graph"
+          />
         </div>
 
         <table className="w-full border-separate border-spacing-1 text-xs">

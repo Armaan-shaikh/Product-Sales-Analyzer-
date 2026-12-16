@@ -66,12 +66,12 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
                 id="pref-topn"
                 type="number"
                 min={10}
-                max={50}
+                max={100}
                 value={settings.defaultTopN}
                 onChange={(e) =>
                   onChange({
                     ...settings,
-                    defaultTopN: Math.min(50, Math.max(10, Number(e.target.value) || 25)),
+                    defaultTopN: Math.min(100, Math.max(10, Number(e.target.value) || 25)),
                   })
                 }
                 className="w-full px-3 py-2 text-sm font-mono border border-[#DDD9CE] rounded-lg bg-white focus:outline-none focus:border-[#1C1C1A]"
