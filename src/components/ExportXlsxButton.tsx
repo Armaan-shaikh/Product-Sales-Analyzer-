@@ -7,6 +7,8 @@ interface ExportXlsxButtonProps {
   list: ExportListId;
   region: string;
   store: string;
+  startDate?: string;
+  endDate?: string;
   label?: string;
   size?: 'sm' | 'md';
   extraParams?: Record<string, string | number | boolean | undefined>;
@@ -16,6 +18,8 @@ export function ExportXlsxButton({
   list,
   region,
   store,
+  startDate,
+  endDate,
   label = 'Download List',
   size = 'sm',
   extraParams = {},
@@ -28,6 +32,8 @@ export function ExportXlsxButton({
     try {
       const qs = buildScopeQuery(region, store, {
         list,
+        startDate,
+        endDate,
         ...extraParams,
       });
       const res = await fetch(`/api/export/xlsx${qs}`);

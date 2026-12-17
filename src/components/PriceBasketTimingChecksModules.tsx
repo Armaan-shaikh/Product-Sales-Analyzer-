@@ -45,10 +45,14 @@ import { SearchableSelect } from './SearchableSelect.tsx';
 export function BasketBundlesModule({
   region,
   store,
+  startDate,
+  endDate,
   currencySymbol,
 }: {
   region: string;
   store: string;
+  startDate: string;
+  endDate: string;
   currencySymbol: string;
 }) {
   const [minCo, setMinCo] = useState(3);
@@ -70,7 +74,11 @@ export function BasketBundlesModule({
     let cancelled = false;
     setLoading(true);
     apiJson<BasketAnalysisResponse>(
-      `/api/analytics/basket${buildScopeQuery(region, store, { minCoOccurrences: minCo })}`,
+      `/api/analytics/basket${buildScopeQuery(region, store, {
+        startDate,
+        endDate,
+        minCoOccurrences: minCo,
+      })}`,
     )
       .then((res) => {
         if (!cancelled) setData(res);
@@ -81,7 +89,7 @@ export function BasketBundlesModule({
     return () => {
       cancelled = true;
     };
-  }, [region, store, minCo]);
+  }, [region, store, startDate, endDate, minCo]);
 
   if (loading || !data) {
     return <div className="h-96 bg-white border border-[#DDD9CE] rounded-xl animate-pulse" />;
@@ -144,6 +152,8 @@ export function BasketBundlesModule({
               list="basket-bundles"
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               label="Download List"
               extraParams={{ minCoOccurrences: minCo }}
             />
@@ -223,6 +233,8 @@ export function BasketBundlesModule({
               list="basket-pairs"
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               label="Download List"
               extraParams={{ minCoOccurrences: minCo }}
             />
@@ -296,10 +308,14 @@ export function BasketBundlesModule({
 export function TimingAnalysisModule({
   region,
   store,
+  startDate,
+  endDate,
   currencySymbol,
 }: {
   region: string;
   store: string;
+  startDate: string;
+  endDate: string;
   currencySymbol: string;
 }) {
   const [data, setData] = useState<TimingAnalysisResponse | null>(null);
@@ -308,7 +324,9 @@ export function TimingAnalysisModule({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    apiJson<TimingAnalysisResponse>(`/api/analytics/timing${buildScopeQuery(region, store)}`)
+    apiJson<TimingAnalysisResponse>(
+      `/api/analytics/timing${buildScopeQuery(region, store, { startDate, endDate })}`,
+    )
       .then((res) => {
         if (!cancelled) setData(res);
       })
@@ -318,7 +336,7 @@ export function TimingAnalysisModule({
     return () => {
       cancelled = true;
     };
-  }, [region, store]);
+  }, [region, store, startDate, endDate]);
 
   if (loading || !data) {
     return <div className="h-96 bg-white border border-[#DDD9CE] rounded-xl animate-pulse" />;
@@ -391,6 +409,8 @@ export function TimingAnalysisModule({
             list="timing-by-date"
             region={region}
             store={store}
+            startDate={startDate}
+            endDate={endDate}
             label="Download List"
           />
         </div>
@@ -446,6 +466,8 @@ export function TimingAnalysisModule({
               list="timing-by-weekday"
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               label="Download List"
             />
           </div>
@@ -485,6 +507,8 @@ export function TimingAnalysisModule({
               list="timing-by-hour"
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               label="Download List"
             />
           </div>
@@ -534,6 +558,8 @@ export function TimingAnalysisModule({
             list="timing-heatmap"
             region={region}
             store={store}
+            startDate={startDate}
+            endDate={endDate}
             label="Download Graph"
           />
         </div>
@@ -589,12 +615,16 @@ export function DataChecksModule({
   overview,
   region,
   store,
+  startDate,
+  endDate,
   settings,
   currencySymbol,
 }: {
   overview: WorkspaceOverview;
   region: string;
   store: string;
+  startDate: string;
+  endDate: string;
   settings: AnalysisSettings;
   currencySymbol: string;
 }) {
@@ -632,6 +662,8 @@ export function DataChecksModule({
     let cancelled = false;
     setLoading(true);
     const qs = buildScopeQuery(region, store, {
+      startDate,
+      endDate,
       category,
       subCategory,
       discountThresholdPct: settings.discountOutlierThresholdPct,
@@ -650,6 +682,8 @@ export function DataChecksModule({
   }, [
     region,
     store,
+    startDate,
+    endDate,
     category,
     subCategory,
     settings.discountOutlierThresholdPct,
@@ -665,6 +699,8 @@ export function DataChecksModule({
     let cancelled = false;
     setLoadingSection(true);
     const qs = buildScopeQuery(region, store, {
+      startDate,
+      endDate,
       category,
       subCategory,
       issueCode: selectedSection,
@@ -685,6 +721,8 @@ export function DataChecksModule({
     selectedSection,
     region,
     store,
+    startDate,
+    endDate,
     category,
     subCategory,
     settings.discountOutlierThresholdPct,
@@ -722,6 +760,8 @@ export function DataChecksModule({
   }
 
   const exportUrl = `/api/analytics/data-checks/export${buildScopeQuery(region, store, {
+    startDate,
+    endDate,
     category,
     subCategory,
     discountThresholdPct: settings.discountOutlierThresholdPct,
@@ -943,6 +983,8 @@ export function DataChecksModule({
                 list="data-checks-inconsistent"
                 region={region}
                 store={store}
+                startDate={startDate}
+                endDate={endDate}
                 label="Download List (.xlsx)"
                 extraParams={{
                   category,
@@ -1046,6 +1088,8 @@ export function DataChecksModule({
                 list="data-checks-flagged"
                 region={region}
                 store={store}
+                startDate={startDate}
+                endDate={endDate}
                 label="Download List (.xlsx)"
                 extraParams={{
                   category,

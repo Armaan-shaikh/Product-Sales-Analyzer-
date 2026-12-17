@@ -31,6 +31,8 @@ interface ComparisonModuleProps {
   overview: WorkspaceOverview;
   region: string;
   store: string;
+  startDate: string;
+  endDate: string;
   currencySymbol: string;
 }
 
@@ -38,6 +40,8 @@ export function ProductComparisonModule({
   overview,
   region,
   store,
+  startDate,
+  endDate,
   currencySymbol,
 }: ComparisonModuleProps) {
   const [mode, setMode] = useState<'products' | 'locations'>('products');
@@ -67,6 +71,8 @@ export function ProductComparisonModule({
     let cancelled = false;
     const timer = window.setTimeout(() => {
       const qs = buildScopeQuery(region, store, {
+        startDate,
+        endDate,
         search: pickerSearch,
         limit: 40,
         sortBy: 'revenue',
@@ -90,7 +96,7 @@ export function ProductComparisonModule({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [region, store, pickerSearch]);
+  }, [region, store, startDate, endDate, pickerSearch]);
 
   // When comparing across locations: if a specific region is chosen (either globally or in the local dropdown), show all stores in that region
   const effectiveRegion = mode === 'locations' ? locationRegion : region;
@@ -104,6 +110,8 @@ export function ProductComparisonModule({
     let cancelled = false;
     setLoading(true);
     const qs = buildScopeQuery(effectiveRegion, effectiveStore, {
+      startDate,
+      endDate,
       mode,
       locationDimension: effectiveDimension,
       productIds: (mode === 'locations' ? selectedIds.slice(0, 1) : selectedIds).join(','),
@@ -118,7 +126,7 @@ export function ProductComparisonModule({
     return () => {
       cancelled = true;
     };
-  }, [effectiveRegion, effectiveStore, mode, effectiveDimension, selectedIds]);
+  }, [effectiveRegion, effectiveStore, startDate, endDate, mode, effectiveDimension, selectedIds]);
 
   const toggleProduct = (productId: string) => {
     if (mode === 'locations') {
@@ -295,6 +303,8 @@ export function ProductComparisonModule({
                 list="comparison-products"
                 region={region}
                 store={store}
+                startDate={startDate}
+                endDate={endDate}
                 label="Download Graph"
                 extraParams={{ productIds: selectedIds.join(',') }}
               />
@@ -342,6 +352,8 @@ export function ProductComparisonModule({
                 list="comparison-products"
                 region={region}
                 store={store}
+                startDate={startDate}
+                endDate={endDate}
                 label="Download List"
                 extraParams={{ productIds: selectedIds.join(',') }}
               />
@@ -428,6 +440,8 @@ export function ProductComparisonModule({
               list="comparison-locations"
               region={effectiveRegion}
               store={effectiveStore}
+              startDate={startDate}
+              endDate={endDate}
               label="Download List"
               extraParams={{
                 locationDimension: effectiveDimension,
@@ -500,6 +514,8 @@ interface TopOfStoreModuleProps {
   overview: WorkspaceOverview;
   region: string;
   store: string;
+  startDate: string;
+  endDate: string;
   defaultTopN: number;
   defaultBottomN: number;
   initialTopN?: { count: number; nonce: number } | null;
@@ -512,6 +528,8 @@ export function TopOfStoreModule({
   overview,
   region,
   store,
+  startDate,
+  endDate,
   defaultTopN,
   defaultBottomN,
   initialTopN,
@@ -607,6 +625,8 @@ export function TopOfStoreModule({
     let cancelled = false;
     setLoading(true);
     const qs = buildScopeQuery(region, store, {
+      startDate,
+      endDate,
       category,
       subCategory,
       topN,
@@ -623,7 +643,7 @@ export function TopOfStoreModule({
     return () => {
       cancelled = true;
     };
-  }, [region, store, category, subCategory, topN, bottomN, metric]);
+  }, [region, store, startDate, endDate, category, subCategory, topN, bottomN, metric]);
 
   return (
     <div className="space-y-6">
@@ -752,6 +772,8 @@ export function TopOfStoreModule({
                 list="top-of-store-top"
                 region={region}
                 store={store}
+                startDate={startDate}
+                endDate={endDate}
                 label={`Download Top ${data.topProducts.length}`}
                 extraParams={{ category, subCategory, topN, bottomN, metric }}
               />
@@ -820,6 +842,8 @@ export function TopOfStoreModule({
                 list="top-of-store-bottom"
                 region={region}
                 store={store}
+                startDate={startDate}
+                endDate={endDate}
                 label={`Download Bottom ${data.bottomProducts.length}`}
                 extraParams={{ category, subCategory, topN, bottomN, metric }}
               />

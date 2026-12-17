@@ -48,6 +48,8 @@ interface StockTransferModuleProps {
   overview: WorkspaceOverview | null;
   region: string;
   store: string;
+  startDate: string;
+  endDate: string;
   currencySymbol: string;
   isActive: boolean;
   resetNonce: number;
@@ -81,6 +83,8 @@ export function StockTransferModule({
   overview,
   region,
   store,
+  startDate,
+  endDate,
   currencySymbol,
   isActive,
   resetNonce,
@@ -164,10 +168,12 @@ export function StockTransferModule({
 
   const querySignature = useMemo(
     () =>
-      `${region}|${effectiveStore}|${categoryFilter}|${subCategoryFilter}|${coverDays}|${urgentDays}|${statusFilter}|${debouncedSearch}|${pioFingerprint}|${resetNonce}`,
+      `${region}|${effectiveStore}|${startDate}|${endDate}|${categoryFilter}|${subCategoryFilter}|${coverDays}|${urgentDays}|${statusFilter}|${debouncedSearch}|${pioFingerprint}|${resetNonce}`,
     [
       region,
       effectiveStore,
+      startDate,
+      endDate,
       categoryFilter,
       subCategoryFilter,
       coverDays,
@@ -191,6 +197,8 @@ export function StockTransferModule({
 
       try {
         const qs = buildScopeQuery(region, effectiveStore, {
+          startDate,
+          endDate,
           category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
           subCategory: subCategoryFilter !== 'ALL' ? subCategoryFilter : undefined,
           coverDays,
@@ -220,6 +228,8 @@ export function StockTransferModule({
     [
       region,
       effectiveStore,
+      startDate,
+      endDate,
       categoryFilter,
       subCategoryFilter,
       coverDays,
@@ -1167,6 +1177,8 @@ export function StockTransferModule({
                     list="stock-alerts"
                     region={region}
                     store={effectiveStore}
+                    startDate={startDate}
+                    endDate={endDate}
                     label="Export Flagged (.xlsx)"
                     extraParams={{
                       category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
@@ -1181,6 +1193,8 @@ export function StockTransferModule({
                     list="stock-full-snapshot"
                     region={region}
                     store={effectiveStore}
+                    startDate={startDate}
+                    endDate={endDate}
                     label="Export Full Audit"
                     extraParams={{
                       category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
@@ -1198,6 +1212,8 @@ export function StockTransferModule({
                   list="stock-transfer-plan"
                   region={region}
                   store={effectiveStore}
+                  startDate={startDate}
+                  endDate={endDate}
                   label="Download Transfer Plan (.xlsx)"
                   extraParams={{
                     category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
@@ -1212,6 +1228,8 @@ export function StockTransferModule({
                   list="stock-dead-stock"
                   region={region}
                   store="ALL"
+                  startDate={startDate}
+                  endDate={endDate}
                   label="Export Dead Stock (.xlsx)"
                   extraParams={{
                     category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
@@ -1629,6 +1647,8 @@ export function StockTransferModule({
                       list="stock-store-risk"
                       region={region}
                       store={effectiveStore}
+                      startDate={startDate}
+                      endDate={endDate}
                       label="Download Graph"
                       extraParams={{
                         category: categoryFilter !== 'ALL' ? categoryFilter : undefined,

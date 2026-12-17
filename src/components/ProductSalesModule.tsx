@@ -28,6 +28,8 @@ interface ProductSalesModuleProps {
   overview: WorkspaceOverview;
   region: string;
   store: string;
+  startDate: string;
+  endDate: string;
   currencySymbol: string;
   onSelectProduct: (productId: string) => void;
 }
@@ -36,6 +38,8 @@ export function ProductSalesModule({
   overview,
   region,
   store,
+  startDate,
+  endDate,
   currencySymbol,
   onSelectProduct,
 }: ProductSalesModuleProps) {
@@ -66,7 +70,13 @@ export function ProductSalesModule({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    const qs = buildScopeQuery(region, store, { sortBy, category, limit });
+    const qs = buildScopeQuery(region, store, {
+      startDate,
+      endDate,
+      sortBy,
+      category,
+      limit,
+    });
     apiJson<ProductSalesResponse>(`/api/analytics/sales${qs}`)
       .then((res) => {
         if (!cancelled) setData(res);
@@ -77,7 +87,7 @@ export function ProductSalesModule({
     return () => {
       cancelled = true;
     };
-  }, [region, store, sortBy, category, limit]);
+  }, [region, store, startDate, endDate, sortBy, category, limit]);
 
   if (loading || !data) {
     return (
@@ -160,6 +170,8 @@ export function ProductSalesModule({
               list="sales-daily-trend"
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               label="Download Graph"
               extraParams={{ category }}
             />
@@ -221,6 +233,8 @@ export function ProductSalesModule({
               list="sales-by-region"
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               label="Download Graph"
               extraParams={{ category }}
             />
@@ -280,6 +294,8 @@ export function ProductSalesModule({
             list="ranked-product-sales"
             region={region}
             store={store}
+            startDate={startDate}
+            endDate={endDate}
             label={`Download Top ${data.items.length} List`}
             extraParams={{ sortBy, category, limit }}
           />

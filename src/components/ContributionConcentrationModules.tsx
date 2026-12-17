@@ -33,6 +33,8 @@ const BAR_COLORS = ['#1C1C1A', '#0F766E', '#475569', '#B45309', '#64748B', '#787
 interface ContributionModuleProps {
   region: string;
   store: string;
+  startDate: string;
+  endDate: string;
   currencySymbol: string;
   onSelectProduct: (productId: string) => void;
 }
@@ -40,6 +42,8 @@ interface ContributionModuleProps {
 export function ProductContributionModule({
   region,
   store,
+  startDate,
+  endDate,
   currencySymbol,
   onSelectProduct,
 }: ContributionModuleProps) {
@@ -50,7 +54,7 @@ export function ProductContributionModule({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    const qs = buildScopeQuery(region, store, { viewMode });
+    const qs = buildScopeQuery(region, store, { startDate, endDate, viewMode });
     apiJson<ContributionResponse>(`/api/analytics/contribution${qs}`)
       .then((res) => {
         if (!cancelled) setData(res);
@@ -61,7 +65,7 @@ export function ProductContributionModule({
     return () => {
       cancelled = true;
     };
-  }, [region, store, viewMode]);
+  }, [region, store, startDate, endDate, viewMode]);
 
   if (loading || !data) {
     return <div className="h-96 bg-white border border-[#DDD9CE] rounded-xl animate-pulse" />;
@@ -147,6 +151,8 @@ export function ProductContributionModule({
               list="contribution-categories"
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               label="Download List"
               extraParams={{ viewMode }}
             />
@@ -229,6 +235,8 @@ export function ProductContributionModule({
               list="contribution-subcategories"
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               label="Download List"
               extraParams={{ viewMode }}
             />
@@ -285,6 +293,8 @@ export function ProductContributionModule({
             list="contribution-products"
             region={region}
             store={store}
+            startDate={startDate}
+            endDate={endDate}
             label="Download Full List"
             extraParams={{ viewMode }}
           />
@@ -369,6 +379,8 @@ export function ProductContributionModule({
 interface ConcentrationModuleProps {
   region: string;
   store: string;
+  startDate: string;
+  endDate: string;
   currencySymbol: string;
   onOpenTopOfStore?: (topN: number) => void;
 }
@@ -378,6 +390,8 @@ type ConcentrationTier = '50' | '80' | '90' | 'tail';
 export function ProductConcentrationModule({
   region,
   store,
+  startDate,
+  endDate,
   currencySymbol,
   onOpenTopOfStore,
 }: ConcentrationModuleProps) {
@@ -389,7 +403,7 @@ export function ProductConcentrationModule({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    const qs = buildScopeQuery(region, store);
+    const qs = buildScopeQuery(region, store, { startDate, endDate });
     apiJson<ConcentrationResponse>(`/api/analytics/concentration${qs}`)
       .then((res) => {
         if (!cancelled) setData(res);
@@ -400,7 +414,7 @@ export function ProductConcentrationModule({
     return () => {
       cancelled = true;
     };
-  }, [region, store]);
+  }, [region, store, startDate, endDate]);
 
   const tierProducts = useMemo(() => {
     if (!data || !selectedTier) return [];
@@ -578,6 +592,8 @@ export function ProductConcentrationModule({
                 list="concentration-tier"
                 region={region}
                 store={store}
+                startDate={startDate}
+                endDate={endDate}
                 label="Download List (.xlsx)"
                 extraParams={{ tier: selectedTier }}
               />
@@ -667,6 +683,8 @@ export function ProductConcentrationModule({
             list="concentration-buckets"
             region={region}
             store={store}
+            startDate={startDate}
+            endDate={endDate}
             label="Download List"
           />
         </div>
@@ -719,6 +737,8 @@ export function ProductConcentrationModule({
               list="concentration-pareto"
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               label="Download List"
             />
           </div>
@@ -789,6 +809,8 @@ export function ProductConcentrationModule({
               list="concentration-categories"
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               label="Download List"
             />
           </div>

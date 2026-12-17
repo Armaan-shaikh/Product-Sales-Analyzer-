@@ -20,6 +20,7 @@ import {
   type BundleAgg,
   type CompactBasketOrder,
   type DailyAgg,
+  type DailyPSIndex,
   type DatasetSlice,
   type DiscountTypeAgg,
   ISSUE_CATALOG,
@@ -94,7 +95,31 @@ export class SliceBuilder {
     }
   >();
 
+  private psStoreDict: string[] = [];
+  private psRegionDict: string[] = [];
+  private psStoreToIdx = new Map<string, number>();
+  private psProductDict: string[] = [];
+  private psProdToIdx = new Map<string, number>();
+  private psDateDict: string[] = [];
+  private psDateToIdx = new Map<string, number>();
+  private psDaily = new Map<
+    string,
+    {
+      storeIdx: number;
+      prodIdx: number;
+      dateIdx: number;
+      qty: number;
+      revenue: number;
+      discount: number;
+      voidAmt: number;
+      orders: number;
+      voidLines: number;
+      lines: number;
+    }
+  >();
+
   private issueCounts = new Map<string, IssueBucket>();
+  private issueCountsByDate = new Map<string, Map<string, IssueBucket>>();
   private issueSamples: DataIssueSample[] = [];
   private sampleCountPerCode = new Map<string, number>();
   private highDiscountRows: Array<{ discountPct: number; revenue: number; sample: DataIssueSample }> = [];
@@ -106,6 +131,38 @@ export class SliceBuilder {
 
   constructor(fileName: string) {
     this.fileName = fileName;
+  }
+
+  private getPsStoreIdx(storeKey: string, region: string): number {
+    let idx = this.psStoreToIdx.get(storeKey);
+    if (idx === undefined) {
+      idx = this.psStoreDict.length;
+      this.psStoreDict.push(storeKey);
+      this.psRegionDict.push(region);
+      this.psStoreToIdx.set(storeKey, idx);
+    }
+    return idx;
+  }
+
+  private getPsProdIdx(productId: string): number {
+    let idx = this.psProdToIdx.get(productId);
+    if (idx === undefined) {
+      idx = this.psProductDict.length;
+      this.psProductDict.push(productId);
+      this.psProdToIdx.set(productId, idx);
+    }
+    return idx;
+  }
+
+  private getPsDateIdx(date: string): number {
+    if (!date) return -1;
+    let idx = this.psDateToIdx.get(date);
+    if (idx === undefined) {
+      idx = this.psDateDict.length;
+      this.psDateDict.push(date);
+      this.psDateToIdx.set(date, idx);
+    }
+    return idx;
   }
 
   private recordIssue(
@@ -121,6 +178,22 @@ export class SliceBuilder {
     bucket.affectedRevenue += affectedRevenue;
     this.issueCounts.set(code, bucket);
 
+    const dateKey = row.orderDate || '__NO_DATE__';
+    let dateMap = this.issueCountsByDate.get(dateKey);
+    if (!dateMap) {
+      dateMap = new Map();
+      this.issueCountsByDate.set(dateKey, dateMap);
+    }
+    const dateBucket = dateMap.get(code) || { count: 0, affectedRevenue: 0 };
+    dateBucket.count += 1;
+    dateBucket.affectedRevenue += affectedRevenue;
+    dateMap.set(code, dateBucket);
+
+    const region = row.region || 'Unspecified Region';
+    const storeCode = row.storeCode || 'NA';
+    const storeName = row.storeName || 'Unknown Store';
+    const storeKey = `${region}||${storeCode}||${storeName}`;
+
     const seen = this.sampleCountPerCode.get(code) || 0;
     if (seen < 2500) {
       this.sampleCountPerCode.set(code, seen + 1);
@@ -129,8 +202,10 @@ export class SliceBuilder {
         severity: ISSUE_CATALOG[code]?.severity || 'info',
         fileName: this.fileName,
         rowNumber,
-        region: row.region,
-        storeName: row.storeName,
+        region,
+        storeName,
+        storeKey,
+        orderDate: row.orderDate || '',
         orderId: row.orderId,
         productId: row.productId || '(blank)',
         productName: row.productName || '(blank)',
@@ -296,6 +371,8 @@ export class SliceBuilder {
               rowNumber,
               region,
               storeName,
+              storeKey,
+              orderDate: date,
               orderId,
               productId,
               productName,
@@ -416,6 +493,36 @@ export class SliceBuilder {
       }
     }
 
+    // --- Daily Product × Store aggregate ---
+    const psStoreIdx = this.getPsStoreIdx(storeKey, region);
+    const psProdIdx = this.getPsProdIdx(productId);
+    const psDateIdx = this.getPsDateIdx(date);
+    const psdKey = `${psStoreIdx}|${psProdIdx}|${psDateIdx}`;
+    let psd = this.psDaily.get(psdKey);
+    if (!psd) {
+      psd = {
+        storeIdx: psStoreIdx,
+        prodIdx: psProdIdx,
+        dateIdx: psDateIdx,
+        qty: 0,
+        revenue: 0,
+        discount: 0,
+        voidAmt: 0,
+        orders: 0,
+        voidLines: 0,
+        lines: 0,
+      };
+      this.psDaily.set(psdKey, psd);
+    }
+    psd.qty += row.quantity;
+    psd.revenue += row.grossSale;
+    psd.discount += posDiscount;
+    if (isVoid) {
+      psd.voidLines += 1;
+      psd.voidAmt += voidAmt;
+    }
+    psd.lines += 1;
+
     // --- Date & Timing ---
     let weekdayIndex: number | null = null;
     if (date) {
@@ -426,11 +533,26 @@ export class SliceBuilder {
       const dsKey = `${storeKey}\x1f${date}`;
       let ds = this.dailyStoreStats.get(dsKey);
       if (!ds) {
-        ds = { storeKey, region, date, revenue: 0, qty: 0, orders: 0 };
+        ds = {
+          storeKey,
+          region,
+          date,
+          revenue: 0,
+          qty: 0,
+          orders: 0,
+          discount: 0,
+          voidAmount: 0,
+          voidCount: 0,
+          lineCount: 0,
+        };
         this.dailyStoreStats.set(dsKey, ds);
       }
       ds.revenue += row.grossSale;
       ds.qty += row.quantity;
+      ds.discount += posDiscount;
+      ds.voidAmount += voidAmt;
+      if (isVoid) ds.voidCount += 1;
+      ds.lineCount += 1;
 
       // Nested O(1) productDailyStats: productId -> (region\x1fdate -> stats)
       let prodDateMap = this.productDailyStats.get(productId);
@@ -448,12 +570,13 @@ export class SliceBuilder {
       pd.qty += row.quantity;
 
       if (row.orderHour !== null) {
-        const tmKey = `${storeKey}\x1f${weekdayIndex}\x1f${row.orderHour}`;
+        const tmKey = `${storeKey}\x1f${date}\x1f${row.orderHour}`;
         let tm = this.timingStats.get(tmKey);
         if (!tm) {
           tm = {
             storeKey,
             region,
+            date,
             weekdayIndex,
             hour: row.orderHour,
             revenue: 0,
@@ -495,12 +618,13 @@ export class SliceBuilder {
 
     // --- Bundle tracking ---
     if (effectiveBundleName) {
-      const bKey = `${storeKey}\x1f${effectiveBundleName}`;
+      const bKey = `${storeKey}\x1f${date}\x1f${effectiveBundleName}`;
       let b = this.bundleStats.get(bKey);
       if (!b) {
         b = {
           storeKey,
           region,
+          date,
           bundleName: effectiveBundleName,
           lines: 0,
           orders: 0,
@@ -559,6 +683,8 @@ export class SliceBuilder {
     const prodToIdx = new Map<string, number>();
     const basketStoreDict: Array<{ storeKey: string; region: string }> = [];
     const storeToIdx = new Map<string, number>();
+    const basketDateDict: string[] = [];
+    const dateToIdx = new Map<string, number>();
     const basketOrders: CompactBasketOrder[] = [];
 
     for (const ord of this.orderTracker.values()) {
@@ -569,12 +695,12 @@ export class SliceBuilder {
         const ds = this.dailyStoreStats.get(`${ord.storeKey}\x1f${ord.date}`);
         if (ds) ds.orders += 1;
       }
-      if (ord.weekdayIndex !== null && ord.hour !== null) {
-        const tm = this.timingStats.get(`${ord.storeKey}\x1f${ord.weekdayIndex}\x1f${ord.hour}`);
+      if (ord.date && ord.hour !== null) {
+        const tm = this.timingStats.get(`${ord.storeKey}\x1f${ord.date}\x1f${ord.hour}`);
         if (tm) tm.orders += 1;
       }
       for (const bName of ord.bundles) {
-        const b = this.bundleStats.get(`${ord.storeKey}\x1f${bName}`);
+        const b = this.bundleStats.get(`${ord.storeKey}\x1f${ord.date}\x1f${bName}`);
         if (b) b.orders += 1;
       }
 
@@ -585,11 +711,34 @@ export class SliceBuilder {
         storeToIdx.set(ord.storeKey, storeIdx);
       }
 
+      let bDateIdx = -1;
+      if (ord.date) {
+        const existingDateIdx = dateToIdx.get(ord.date);
+        if (existingDateIdx === undefined) {
+          bDateIdx = basketDateDict.length;
+          basketDateDict.push(ord.date);
+          dateToIdx.set(ord.date, bDateIdx);
+        } else {
+          bDateIdx = existingDateIdx;
+        }
+      }
+
+      const ordPsStoreIdx = this.psStoreToIdx.get(ord.storeKey);
+      const ordPsDateIdx = ord.date ? (this.psDateToIdx.get(ord.date) ?? -1) : -1;
+
       const itemIndices = new Uint32Array(ord.products.size);
       let pos = 0;
       for (const pid of ord.products) {
         const ps = this.productStoreStats.get(`${ord.storeKey}\x1f${pid}`);
         if (ps) ps.orderCount += 1;
+
+        if (ordPsStoreIdx !== undefined) {
+          const ordPsProdIdx = this.psProdToIdx.get(pid);
+          if (ordPsProdIdx !== undefined) {
+            const psd = this.psDaily.get(`${ordPsStoreIdx}|${ordPsProdIdx}|${ordPsDateIdx}`);
+            if (psd) psd.orders += 1;
+          }
+        }
 
         if (ord.date) {
           const pd = this.productDailyStats.get(pid)?.get(`${ord.region}\x1f${ord.date}`);
@@ -607,10 +756,45 @@ export class SliceBuilder {
 
       basketOrders.push({
         storeIdx,
+        dateIdx: bDateIdx,
         revenue: ord.revenue,
         itemIndices,
       });
     }
+
+    const psLen = this.psDaily.size;
+    const dailyPS: DailyPSIndex = {
+      length: psLen,
+      storeDict: this.psStoreDict,
+      regionDict: this.psRegionDict,
+      productDict: this.psProductDict,
+      dateDict: this.psDateDict,
+      storeIdx: new Uint32Array(psLen),
+      prodIdx: new Uint32Array(psLen),
+      dateIdx: new Int32Array(psLen),
+      qty: new Float64Array(psLen),
+      revenue: new Float64Array(psLen),
+      discount: new Float64Array(psLen),
+      voidAmt: new Float64Array(psLen),
+      orders: new Uint32Array(psLen),
+      voidLines: new Uint32Array(psLen),
+      lines: new Uint32Array(psLen),
+    };
+    let psWritePos = 0;
+    for (const row of this.psDaily.values()) {
+      dailyPS.storeIdx[psWritePos] = row.storeIdx;
+      dailyPS.prodIdx[psWritePos] = row.prodIdx;
+      dailyPS.dateIdx[psWritePos] = row.dateIdx;
+      dailyPS.qty[psWritePos] = row.qty;
+      dailyPS.revenue[psWritePos] = row.revenue;
+      dailyPS.discount[psWritePos] = row.discount;
+      dailyPS.voidAmt[psWritePos] = row.voidAmt;
+      dailyPS.orders[psWritePos] = row.orders;
+      dailyPS.voidLines[psWritePos] = row.voidLines;
+      dailyPS.lines[psWritePos] = row.lines;
+      psWritePos += 1;
+    }
+    this.psDaily.clear();
 
     const regions = Array.from(new Set(Array.from(this.stores.values()).map((s) => s.region))).sort();
 
@@ -641,6 +825,7 @@ export class SliceBuilder {
       stores: this.stores,
       products: this.products,
       productStoreStats: this.productStoreStats,
+      dailyPS,
       dailyStoreStats: this.dailyStoreStats,
       productDailyStats: this.productDailyStats,
       timingStats: this.timingStats,
@@ -649,10 +834,12 @@ export class SliceBuilder {
       bundleStats: this.bundleStats,
       basketProductDict,
       basketStoreDict,
+      basketDateDict,
       basketOrders,
       dataIssues: {
         totalRows: this.rowCount,
         counts: this.issueCounts,
+        countsByDate: this.issueCountsByDate,
         samples: this.issueSamples,
         highDiscountRows: this.highDiscountRows,
       },

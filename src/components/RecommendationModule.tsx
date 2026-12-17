@@ -38,6 +38,8 @@ interface RecommendationModuleProps {
   overview: WorkspaceOverview;
   region: string;
   store: string;
+  startDate: string;
+  endDate: string;
   currencySymbol: string;
   initialProductId?: string | null;
 }
@@ -46,6 +48,8 @@ export function RecommendationModule({
   overview,
   region,
   store,
+  startDate,
+  endDate,
   currencySymbol,
   initialProductId,
 }: RecommendationModuleProps) {
@@ -80,7 +84,13 @@ export function RecommendationModule({
   // Fetch top products for the By-Product selector dropdown
   useEffect(() => {
     let cancelled = false;
-    apiJson<{ items: ProductListItem[] }>('/api/products?sortBy=revenue&limit=350')
+    const qs = buildScopeQuery('ALL', 'ALL', {
+      startDate,
+      endDate,
+      sortBy: 'revenue',
+      limit: 350,
+    });
+    apiJson<{ items: ProductListItem[] }>(`/api/products${qs}`)
       .then((res) => {
         if (!cancelled) {
           setProductCatalog(res.items);
@@ -95,15 +105,17 @@ export function RecommendationModule({
     return () => {
       cancelled = true;
     };
-  }, [selectedProductId]);
+  }, [selectedProductId, startDate, endDate]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     const qs =
       mode === 'store'
-        ? buildScopeQuery(region, selectedStore, { mode: 'store' })
+        ? buildScopeQuery(region, selectedStore, { startDate, endDate, mode: 'store' })
         : buildScopeQuery('ALL', 'ALL', {
+            startDate,
+            endDate,
             mode: 'product',
             productId: selectedProductId || undefined,
           });
@@ -128,7 +140,7 @@ export function RecommendationModule({
     return () => {
       cancelled = true;
     };
-  }, [mode, region, selectedStore, selectedProductId]);
+  }, [mode, region, selectedStore, selectedProductId, startDate, endDate]);
 
   const storeOptions = useMemo(
     () =>
@@ -334,6 +346,8 @@ export function RecommendationModule({
                     list="recommendation-store-priority"
                     region={region}
                     store={selectedStore}
+                    startDate={startDate}
+                    endDate={endDate}
                     label="Download Graph"
                   />
                 </div>
@@ -423,6 +437,8 @@ export function RecommendationModule({
                 list="recommendation-store-buy"
                 region={region}
                 store={selectedStore}
+                startDate={startDate}
+                endDate={endDate}
                 label="Download Buy List"
               />
             </div>
@@ -550,6 +566,8 @@ export function RecommendationModule({
                 list="recommendation-store-drop"
                 region={region}
                 store={selectedStore}
+                startDate={startDate}
+                endDate={endDate}
                 label="Download Drop List"
               />
             </div>
@@ -685,6 +703,8 @@ export function RecommendationModule({
                 list="recommendation-product-regions"
                 region="ALL"
                 store="ALL"
+                startDate={startDate}
+                endDate={endDate}
                 label="Download Region Plan"
                 extraParams={{ productId: productView.productId }}
               />
@@ -829,6 +849,8 @@ export function RecommendationModule({
                   list="recommendation-product-stores"
                   region="ALL"
                   store="ALL"
+                  startDate={startDate}
+                  endDate={endDate}
                   label="Download Store Plan"
                   extraParams={{ productId: productView.productId }}
                 />

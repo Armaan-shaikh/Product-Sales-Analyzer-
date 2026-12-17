@@ -42,6 +42,8 @@ interface PredictionModuleProps {
   overview: WorkspaceOverview;
   region: string;
   store: string;
+  startDate: string;
+  endDate: string;
   currencySymbol: string;
   initialProductId?: string | null;
 }
@@ -50,6 +52,8 @@ export function PredictionModule({
   overview,
   region,
   store,
+  startDate,
+  endDate,
   currencySymbol,
   initialProductId,
 }: PredictionModuleProps) {
@@ -118,6 +122,8 @@ export function PredictionModule({
     let cancelled = false;
     setLoading(true);
     const qs = buildScopeQuery(region, localStore, {
+      startDate,
+      endDate,
       productId: selectedProductId || undefined,
       forecastDays,
       limit: 250,
@@ -137,7 +143,7 @@ export function PredictionModule({
     return () => {
       cancelled = true;
     };
-  }, [region, localStore, selectedProductId, forecastDays]);
+  }, [region, localStore, startDate, endDate, selectedProductId, forecastDays]);
 
   const storeOptions = useMemo(
     () => [
@@ -478,6 +484,8 @@ export function PredictionModule({
                 list="prediction-chart"
                 region={region}
                 store={localStore}
+                startDate={startDate}
+                endDate={endDate}
                 label="Download Graph"
                 extraParams={{
                   productId: selected.productId,
@@ -689,6 +697,8 @@ export function PredictionModule({
               list="prediction-products"
               region={region}
               store={localStore}
+              startDate={startDate}
+              endDate={endDate}
               label="Download List (.xlsx)"
               extraParams={{ forecastDays: activeDays, limit: 500 }}
             />

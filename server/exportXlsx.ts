@@ -14,6 +14,8 @@ export interface ListExportParams {
   list: ExportListId;
   region?: string;
   store?: string;
+  startDate?: string;
+  endDate?: string;
   category?: string;
   subCategory?: string;
   brand?: string;
@@ -132,7 +134,12 @@ export async function buildListWorkbookBuffer(
 
   switch (params.list) {
     case 'loaded-datasets': {
-      const ov = analyticsStore.getOverview({ region: params.region, store: params.store });
+      const ov = analyticsStore.getOverview({
+        region: params.region,
+        store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
+      });
       addSingleListSheet(
         wb,
         'Loaded Regional Datasets',
@@ -176,6 +183,8 @@ export async function buildListWorkbookBuffer(
       const list = analyticsStore.getProductsList({
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         category: params.category,
         subCategory: params.subCategory,
         brand: params.brand,
@@ -240,6 +249,8 @@ export async function buildListWorkbookBuffer(
         ? analyticsStore.getProductDetail(params.productId, {
             region: params.region,
             store: params.store,
+            startDate: params.startDate,
+            endDate: params.endDate,
           })
         : null;
 
@@ -294,6 +305,8 @@ export async function buildListWorkbookBuffer(
         ? analyticsStore.getProductDetail(params.productId, {
             region: params.region,
             store: params.store,
+            startDate: params.startDate,
+            endDate: params.endDate,
           })
         : null;
       const trend = detail?.dailyTrend || [];
@@ -330,6 +343,8 @@ export async function buildListWorkbookBuffer(
       const sales = analyticsStore.getProductSales({
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         category: params.category,
         sortBy: 'revenue',
         limit: 50,
@@ -369,6 +384,8 @@ export async function buildListWorkbookBuffer(
       const sales = analyticsStore.getProductSales({
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         category: params.category,
         sortBy: 'revenue',
         limit: 50,
@@ -410,6 +427,8 @@ export async function buildListWorkbookBuffer(
       const sales = analyticsStore.getProductSales({
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         category: params.category,
         sortBy,
         limit,
@@ -476,7 +495,12 @@ export async function buildListWorkbookBuffer(
           ? params.viewMode
           : 'revenue';
       const contrib = analyticsStore.getContribution(
-        { region: params.region, store: params.store },
+        {
+          region: params.region,
+          store: params.store,
+          startDate: params.startDate,
+          endDate: params.endDate,
+        },
         { productLimit: 20000, sortBy: viewMode },
       );
 
@@ -547,7 +571,12 @@ export async function buildListWorkbookBuffer(
           ? params.viewMode
           : 'revenue';
       const contrib = analyticsStore.getContribution(
-        { region: params.region, store: params.store },
+        {
+          region: params.region,
+          store: params.store,
+          startDate: params.startDate,
+          endDate: params.endDate,
+        },
         { productLimit: 10, sortBy: viewMode },
       );
       addSingleListSheet(
@@ -610,7 +639,12 @@ export async function buildListWorkbookBuffer(
           ? params.viewMode
           : 'revenue';
       const contrib = analyticsStore.getContribution(
-        { region: params.region, store: params.store },
+        {
+          region: params.region,
+          store: params.store,
+          startDate: params.startDate,
+          endDate: params.endDate,
+        },
         { productLimit: 500, sortBy: viewMode },
       );
       addSingleListSheet(
@@ -666,7 +700,12 @@ export async function buildListWorkbookBuffer(
     }
 
     case 'concentration-buckets': {
-      const conc = analyticsStore.getConcentration({ region: params.region, store: params.store });
+      const conc = analyticsStore.getConcentration({
+        region: params.region,
+        store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
+      });
       addSingleListSheet(
         wb,
         'Top-N Product Dependency',
@@ -704,7 +743,12 @@ export async function buildListWorkbookBuffer(
     }
 
     case 'concentration-pareto': {
-      const conc = analyticsStore.getConcentration({ region: params.region, store: params.store });
+      const conc = analyticsStore.getConcentration({
+        region: params.region,
+        store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
+      });
       addSingleListSheet(
         wb,
         'Pareto Concentration Curve',
@@ -743,7 +787,12 @@ export async function buildListWorkbookBuffer(
     }
 
     case 'concentration-categories': {
-      const conc = analyticsStore.getConcentration({ region: params.region, store: params.store });
+      const conc = analyticsStore.getConcentration({
+        region: params.region,
+        store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
+      });
       addSingleListSheet(
         wb,
         'Category Concentration',
@@ -776,7 +825,12 @@ export async function buildListWorkbookBuffer(
     }
 
     case 'concentration-tier': {
-      const conc = analyticsStore.getConcentration({ region: params.region, store: params.store });
+      const conc = analyticsStore.getConcentration({
+        region: params.region,
+        store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
+      });
       const tier = params.tier || '80';
       let list = conc.rankedProducts;
       let sheetTitle = 'All Active Products';
@@ -836,6 +890,8 @@ export async function buildListWorkbookBuffer(
         locationDimension: 'region',
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
       });
 
       addSingleListSheet(
@@ -912,6 +968,8 @@ export async function buildListWorkbookBuffer(
         locationDimension: dim,
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
       });
 
       const targetName = comp.products[0]?.name || 'product';
@@ -974,6 +1032,8 @@ export async function buildListWorkbookBuffer(
       const data = analyticsStore.getTopOfStore({
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         category: params.category,
         subCategory: params.subCategory,
         topN,
@@ -1038,6 +1098,8 @@ export async function buildListWorkbookBuffer(
       const data = analyticsStore.getTopOfStore({
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         category: params.category,
         subCategory: params.subCategory,
         topN: params.topN || 25,
@@ -1098,7 +1160,12 @@ export async function buildListWorkbookBuffer(
 
     case 'basket-bundles': {
       const data = analyticsStore.getBasketAnalysis(
-        { region: params.region, store: params.store },
+        {
+          region: params.region,
+          store: params.store,
+          startDate: params.startDate,
+          endDate: params.endDate,
+        },
         params.minCoOccurrences || 2,
       );
       addSingleListSheet(
@@ -1144,7 +1211,12 @@ export async function buildListWorkbookBuffer(
     case 'basket-pairs': {
       const minCo = params.minCoOccurrences || 3;
       const data = analyticsStore.getBasketAnalysis(
-        { region: params.region, store: params.store },
+        {
+          region: params.region,
+          store: params.store,
+          startDate: params.startDate,
+          endDate: params.endDate,
+        },
         minCo,
       );
       addSingleListSheet(
@@ -1200,7 +1272,12 @@ export async function buildListWorkbookBuffer(
     }
 
     case 'timing-by-date': {
-      const data = analyticsStore.getTimingAnalysis({ region: params.region, store: params.store });
+      const data = analyticsStore.getTimingAnalysis({
+        region: params.region,
+        store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
+      });
       addSingleListSheet(
         wb,
         'Sales by Date',
@@ -1233,7 +1310,12 @@ export async function buildListWorkbookBuffer(
     }
 
     case 'timing-by-weekday': {
-      const data = analyticsStore.getTimingAnalysis({ region: params.region, store: params.store });
+      const data = analyticsStore.getTimingAnalysis({
+        region: params.region,
+        store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
+      });
       addSingleListSheet(
         wb,
         'Sales by Weekday',
@@ -1263,7 +1345,12 @@ export async function buildListWorkbookBuffer(
     }
 
     case 'timing-by-hour': {
-      const data = analyticsStore.getTimingAnalysis({ region: params.region, store: params.store });
+      const data = analyticsStore.getTimingAnalysis({
+        region: params.region,
+        store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
+      });
       addSingleListSheet(
         wb,
         'Sales by Hour',
@@ -1298,7 +1385,12 @@ export async function buildListWorkbookBuffer(
     }
 
     case 'timing-heatmap': {
-      const data = analyticsStore.getTimingAnalysis({ region: params.region, store: params.store });
+      const data = analyticsStore.getTimingAnalysis({
+        region: params.region,
+        store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
+      });
       const activeHrs = data.byHour.filter((h) => h.revenue > 0);
       const startHr = activeHrs.length > 0 ? Math.max(0, activeHrs[0].hour - 1) : 9;
       const endHr = activeHrs.length > 0 ? Math.min(23, activeHrs[activeHrs.length - 1].hour + 1) : 22;
@@ -1338,6 +1430,8 @@ export async function buildListWorkbookBuffer(
       const data = analyticsStore.getDataChecks({
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         category: params.category,
         subCategory: params.subCategory,
         discountThresholdPct: params.discountThresholdPct ?? 25,
@@ -1375,6 +1469,8 @@ export async function buildListWorkbookBuffer(
       const data = analyticsStore.getDataChecks({
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         category: params.category,
         subCategory: params.subCategory,
         issueCode: issueFilter,
@@ -1430,6 +1526,8 @@ export async function buildListWorkbookBuffer(
       const data = analyticsStore.getPrediction({
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         productId: params.productId,
         forecastDays,
         limit: 250,
@@ -1498,6 +1596,8 @@ export async function buildListWorkbookBuffer(
       const data = analyticsStore.getPrediction({
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         productId: params.productId,
         forecastDays,
         limit: params.limit || 500,
@@ -1568,6 +1668,8 @@ export async function buildListWorkbookBuffer(
         mode: 'store',
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
       });
       const sv = data.storeView;
       const topBuy = (sv?.prioritizeBuyMore || []).slice(0, 6);
@@ -1630,6 +1732,8 @@ export async function buildListWorkbookBuffer(
         mode: 'store',
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
       });
       const sv = data.storeView;
       const combined = sv ? [...sv.prioritizeBuyMore, ...sv.introduceOpportunities] : [];
@@ -1694,6 +1798,8 @@ export async function buildListWorkbookBuffer(
         mode: 'store',
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
       });
       const sv = data.storeView;
       addSingleListSheet(
@@ -1759,6 +1865,8 @@ export async function buildListWorkbookBuffer(
         mode: 'product',
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         productId: params.productId,
       });
       const pv = data.productView;
@@ -1822,6 +1930,8 @@ export async function buildListWorkbookBuffer(
         mode: 'product',
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         productId: params.productId,
       });
       const pv = data.productView;
@@ -1885,6 +1995,8 @@ export async function buildListWorkbookBuffer(
       const data = analyticsStore.getCoverDaysRequirement({
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         productId: params.productId,
         coverDays,
         limit: 500,
@@ -1939,6 +2051,8 @@ export async function buildListWorkbookBuffer(
       const data = analyticsStore.getCoverDaysRequirement({
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         productId: params.productId,
         coverDays,
         limit: params.limit || 1000,
@@ -2016,6 +2130,8 @@ export async function buildListWorkbookBuffer(
       const data = stockStore.getAnalysis({
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         category: params.category,
         subCategory: params.subCategory,
         coverDays,
@@ -2088,6 +2204,8 @@ export async function buildListWorkbookBuffer(
       const data = stockStore.getAnalysis({
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         category: params.category,
         subCategory: params.subCategory,
         coverDays,
@@ -2201,6 +2319,8 @@ export async function buildListWorkbookBuffer(
       const data = stockStore.getAnalysis({
         region: params.region,
         store: params.store,
+        startDate: params.startDate,
+        endDate: params.endDate,
         category: params.category,
         subCategory: params.subCategory,
         coverDays,
@@ -2278,6 +2398,8 @@ export async function buildListWorkbookBuffer(
       const urgentDays = Math.round(Math.min(90, Math.max(1, params.urgentDays ?? 7)));
       const data = stockStore.getAnalysis({
         region: params.region,
+        startDate: params.startDate,
+        endDate: params.endDate,
         category: params.category,
         subCategory: params.subCategory,
         coverDays,

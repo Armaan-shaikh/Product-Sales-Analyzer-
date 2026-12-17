@@ -31,6 +31,8 @@ interface ProductInfoModuleProps {
   overview: WorkspaceOverview;
   region: string;
   store: string;
+  startDate: string;
+  endDate: string;
   currencySymbol: string;
   initialProductId?: string | null;
 }
@@ -39,6 +41,8 @@ export function ProductInfoModule({
   overview,
   region,
   store,
+  startDate,
+  endDate,
   currencySymbol,
   initialProductId,
 }: ProductInfoModuleProps) {
@@ -68,6 +72,8 @@ export function ProductInfoModule({
     let cancelled = false;
     setLoadingList(true);
     const qs = buildScopeQuery(region, store, {
+      startDate,
+      endDate,
       category,
       subCategory,
       brand,
@@ -99,7 +105,7 @@ export function ProductInfoModule({
     return () => {
       cancelled = true;
     };
-  }, [region, store, category, subCategory, brand, unit, search, sortBy]);
+  }, [region, store, startDate, endDate, category, subCategory, brand, unit, search, sortBy]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -108,7 +114,7 @@ export function ProductInfoModule({
     }
     let cancelled = false;
     setLoadingDetail(true);
-    const qs = buildScopeQuery(region, store);
+    const qs = buildScopeQuery(region, store, { startDate, endDate });
     apiJson<ProductDetailResponse>(`/api/products/${encodeURIComponent(selectedId)}${qs}`)
       .then((res) => {
         if (!cancelled) setDetail(res);
@@ -122,7 +128,7 @@ export function ProductInfoModule({
     return () => {
       cancelled = true;
     };
-  }, [selectedId, region, store]);
+  }, [selectedId, region, store, startDate, endDate]);
 
   return (
     <div className="space-y-6">
@@ -227,6 +233,8 @@ export function ProductInfoModule({
               list="product-catalog"
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               label="Download List"
               extraParams={{
                 category,
@@ -453,6 +461,8 @@ export function ProductInfoModule({
                       list="product-daily-trend"
                       region={region}
                       store={store}
+                      startDate={startDate}
+                      endDate={endDate}
                       label="Download Graph"
                       extraParams={{ productId: detail.product.productId }}
                     />
@@ -515,6 +525,8 @@ export function ProductInfoModule({
                     list="product-store-breakdown"
                     region={region}
                     store={store}
+                    startDate={startDate}
+                    endDate={endDate}
                     label="Download List"
                     extraParams={{ productId: detail.product.productId }}
                   />

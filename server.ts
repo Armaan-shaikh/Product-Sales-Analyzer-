@@ -123,6 +123,11 @@ function qStr(val: unknown): string | undefined {
   return typeof val === 'string' && val.trim() !== '' ? val.trim() : undefined;
 }
 
+function qDate(val: unknown): string | undefined {
+  const s = qStr(val);
+  return s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined;
+}
+
 function qNum(val: unknown, fallback: number, min: number, max: number): number {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
@@ -151,7 +156,9 @@ async function startServer() {
   app.get('/api/overview', (req, res) => {
     const region = qStr(req.query.region);
     const store = qStr(req.query.store);
-    res.json(analyticsStore.getOverview({ region, store }));
+    const startDate = qDate(req.query.startDate);
+    const endDate = qDate(req.query.endDate);
+    res.json(analyticsStore.getOverview({ region, store, startDate, endDate }));
   });
 
   // --- Standard Multipart Upload (for small files <= 4 MB or direct API callers) ---
@@ -455,6 +462,8 @@ async function startServer() {
       stockStore.getAnalysis({
         region: qStr(req.query.region),
         store: qStr(req.query.store),
+        startDate: qDate(req.query.startDate),
+        endDate: qDate(req.query.endDate),
         category: qStr(req.query.category),
         subCategory: qStr(req.query.subCategory),
         coverDays: qNum(req.query.coverDays, 30, 1, 365),
@@ -509,6 +518,8 @@ async function startServer() {
         list: listId,
         region: qStr(req.query.region),
         store: qStr(req.query.store),
+        startDate: qDate(req.query.startDate),
+        endDate: qDate(req.query.endDate),
         category: qStr(req.query.category),
         subCategory: qStr(req.query.subCategory),
         brand: qStr(req.query.brand),
@@ -575,6 +586,8 @@ async function startServer() {
       analyticsStore.getProductsList({
         region: qStr(req.query.region),
         store: qStr(req.query.store),
+        startDate: qDate(req.query.startDate),
+        endDate: qDate(req.query.endDate),
         category: qStr(req.query.category),
         subCategory: qStr(req.query.subCategory),
         brand: qStr(req.query.brand),
@@ -590,6 +603,8 @@ async function startServer() {
     const detail = analyticsStore.getProductDetail(req.params.productId, {
       region: qStr(req.query.region),
       store: qStr(req.query.store),
+      startDate: qDate(req.query.startDate),
+      endDate: qDate(req.query.endDate),
     });
     if (!detail) {
       res.status(404).json({ error: 'Product not found in selected scope' });
@@ -605,6 +620,8 @@ async function startServer() {
       analyticsStore.getProductSales({
         region: qStr(req.query.region),
         store: qStr(req.query.store),
+        startDate: qDate(req.query.startDate),
+        endDate: qDate(req.query.endDate),
         category: qStr(req.query.category),
         sortBy,
         limit: qNum(req.query.limit, 100, 10, 500),
@@ -621,6 +638,8 @@ async function startServer() {
         {
           region: qStr(req.query.region),
           store: qStr(req.query.store),
+          startDate: qDate(req.query.startDate),
+          endDate: qDate(req.query.endDate),
         },
         { sortBy },
       ),
@@ -632,6 +651,8 @@ async function startServer() {
       analyticsStore.getConcentration({
         region: qStr(req.query.region),
         store: qStr(req.query.store),
+        startDate: qDate(req.query.startDate),
+        endDate: qDate(req.query.endDate),
       }),
     );
   });
@@ -653,6 +674,8 @@ async function startServer() {
         locationDimension,
         region: qStr(req.query.region),
         store: qStr(req.query.store),
+        startDate: qDate(req.query.startDate),
+        endDate: qDate(req.query.endDate),
       }),
     );
   });
@@ -664,6 +687,8 @@ async function startServer() {
       analyticsStore.getTopOfStore({
         region: qStr(req.query.region),
         store: qStr(req.query.store),
+        startDate: qDate(req.query.startDate),
+        endDate: qDate(req.query.endDate),
         category: qStr(req.query.category),
         subCategory: qStr(req.query.subCategory),
         topN: qNum(req.query.topN, 25, 10, 100),
@@ -678,6 +703,8 @@ async function startServer() {
       analyticsStore.getPrediction({
         region: qStr(req.query.region),
         store: qStr(req.query.store),
+        startDate: qDate(req.query.startDate),
+        endDate: qDate(req.query.endDate),
         productId: qStr(req.query.productId),
         forecastDays: qNum(req.query.forecastDays, 30, 1, 365),
         limit: qNum(req.query.limit, 150, 10, 500),
@@ -692,6 +719,8 @@ async function startServer() {
         mode,
         region: qStr(req.query.region),
         store: qStr(req.query.store),
+        startDate: qDate(req.query.startDate),
+        endDate: qDate(req.query.endDate),
         productId: qStr(req.query.productId),
       }),
     );
@@ -702,6 +731,8 @@ async function startServer() {
       analyticsStore.getCoverDaysRequirement({
         region: qStr(req.query.region),
         store: qStr(req.query.store),
+        startDate: qDate(req.query.startDate),
+        endDate: qDate(req.query.endDate),
         productId: qStr(req.query.productId),
         coverDays: qNum(req.query.coverDays, 30, 1, 365),
         limit: qNum(req.query.limit, 300, 10, 1000),
@@ -715,6 +746,8 @@ async function startServer() {
         {
           region: qStr(req.query.region),
           store: qStr(req.query.store),
+          startDate: qDate(req.query.startDate),
+          endDate: qDate(req.query.endDate),
         },
         qNum(req.query.minCoOccurrences, 2, 1, 500),
       ),
@@ -726,6 +759,8 @@ async function startServer() {
       analyticsStore.getTimingAnalysis({
         region: qStr(req.query.region),
         store: qStr(req.query.store),
+        startDate: qDate(req.query.startDate),
+        endDate: qDate(req.query.endDate),
       }),
     );
   });
@@ -735,6 +770,8 @@ async function startServer() {
       analyticsStore.getDataChecks({
         region: qStr(req.query.region),
         store: qStr(req.query.store),
+        startDate: qDate(req.query.startDate),
+        endDate: qDate(req.query.endDate),
         category: qStr(req.query.category),
         subCategory: qStr(req.query.subCategory),
         issueCode: qStr(req.query.issueCode),
@@ -748,6 +785,8 @@ async function startServer() {
     const data = analyticsStore.getDataChecks({
       region: qStr(req.query.region),
       store: qStr(req.query.store),
+      startDate: qDate(req.query.startDate),
+      endDate: qDate(req.query.endDate),
       category: qStr(req.query.category),
       subCategory: qStr(req.query.subCategory),
       issueCode: qStr(req.query.issueCode),

@@ -45,6 +45,8 @@ interface ImportModuleProps {
   uploadTransfers: UploadTransfer[];
   region: string;
   store: string;
+  startDate: string;
+  endDate: string;
   currencySymbol: string;
   onUploadFiles: (files: FileList | File[]) => void;
   onLoadSample: () => void;
@@ -148,6 +150,8 @@ export function ImportModule({
   uploadTransfers,
   region,
   store,
+  startDate,
+  endDate,
   currencySymbol,
   onUploadFiles,
   onLoadSample,
@@ -359,6 +363,8 @@ export function ImportModule({
                 list="loaded-datasets"
                 region={region}
                 store={store}
+                startDate={startDate}
+                endDate={endDate}
                 label="Download List"
               />
             </div>

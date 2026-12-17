@@ -84,6 +84,7 @@ export interface WorkspaceOverview {
   brands: string[];
   units: string[];
   dateRange: { min: string; max: string } | null;
+  fullDateRange?: { min: string; max: string } | null;
   observedDays: number;
   categorySubCategories: Record<string, string[]>;
   totals: {
@@ -939,6 +940,8 @@ export interface DataIssueSample {
   rowNumber: number;
   region: string;
   storeName: string;
+  storeKey?: string;
+  orderDate?: string;
   orderId: string;
   productId: string;
   productName: string;

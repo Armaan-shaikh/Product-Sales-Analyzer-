@@ -374,14 +374,29 @@ class StockStore {
     return { ...this.meta };
   }
 
-  private getOrBuildEvaluatedCache(coverDays: number, urgentDays: number): EvaluatedStockCache {
+  private getOrBuildEvaluatedCache(
+    coverDays: number,
+    urgentDays: number,
+    startDate?: string,
+    endDate?: string,
+  ): EvaluatedStockCache {
+    let sDate = startDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate.trim()) ? startDate.trim() : '';
+    let eDate = endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate.trim()) ? endDate.trim() : '';
+    if (sDate && eDate && sDate > eDate) {
+      const tmp = sDate;
+      sDate = eDate;
+      eDate = tmp;
+    }
     const pioVersion = analyticsStore.getDataVersion();
-    const cacheKey = `${this.stockVersion}|${pioVersion}|${coverDays}|${urgentDays}`;
+    const cacheKey = `${this.stockVersion}|${pioVersion}|${coverDays}|${urgentDays}|${sDate}|${eDate}`;
     if (this.evaluatedCache && this.evaluatedCache.cacheKey === cacheKey) {
       return this.evaluatedCache;
     }
 
-    const pio = analyticsStore.getStoreProductDemandIndex();
+    const pio = analyticsStore.getStoreProductDemandIndex({
+      startDate: sDate || undefined,
+      endDate: eDate || undefined,
+    });
 
     // Build PIO store lookup maps (exact storeCode first, normalized storeName fallback)
     const pioStoreByCode = new Map<string, { storeKey: string; storeName: string; storeCode: string; region: string }>();
@@ -1386,6 +1401,8 @@ class StockStore {
   getAnalysis(params: {
     region?: string;
     store?: string;
+    startDate?: string;
+    endDate?: string;
     category?: string;
     subCategory?: string;
     coverDays?: number;
@@ -1400,8 +1417,22 @@ class StockStore {
     );
     const limit = Math.min(20000, Math.max(25, params.limit ?? 500));
 
+    let sDate =
+      params.startDate && /^\d{4}-\d{2}-\d{2}$/.test(params.startDate.trim())
+        ? params.startDate.trim()
+        : undefined;
+    let eDate =
+      params.endDate && /^\d{4}-\d{2}-\d{2}$/.test(params.endDate.trim())
+        ? params.endDate.trim()
+        : undefined;
+    if (sDate && eDate && sDate > eDate) {
+      const tmp = sDate;
+      sDate = eDate;
+      eDate = tmp;
+    }
+
     if (!this.meta || this.records.size === 0) {
-      const pio = analyticsStore.getStoreProductDemandIndex();
+      const pio = analyticsStore.getStoreProductDemandIndex({ startDate: sDate, endDate: eDate });
       return {
         hasSnapshot: false,
         hasPioData: pio.hasData,
@@ -1444,7 +1475,7 @@ class StockStore {
     const statusFilter = params.status && params.status !== 'ALL' ? params.status : undefined;
     const searchLower = params.search ? params.search.trim().toLowerCase() : '';
 
-    const evaluated = this.getOrBuildEvaluatedCache(coverDays, urgentDays);
+    const evaluated = this.getOrBuildEvaluatedCache(coverDays, urgentDays, sDate, eDate);
 
     const queryKey = `${evaluated.cacheKey}|${regionFilter || ''}|${storeFilter || ''}|${categoryFilter || ''}|${subCategoryFilter || ''}|${statusFilter || ''}|${searchLower}|${limit}`;
     const cachedResponse = this.queryCache.get(queryKey);

@@ -38,6 +38,8 @@ interface CoverDaysModuleProps {
   overview: WorkspaceOverview;
   region: string;
   store: string;
+  startDate: string;
+  endDate: string;
   currencySymbol: string;
   initialProductId?: string | null;
 }
@@ -54,6 +56,8 @@ export function CoverDaysModule({
   overview,
   region,
   store,
+  startDate,
+  endDate,
   currencySymbol,
   initialProductId,
 }: CoverDaysModuleProps) {
@@ -99,6 +103,8 @@ export function CoverDaysModule({
     let cancelled = false;
     setLoading(true);
     const qs = buildScopeQuery(region, localStore, {
+      startDate,
+      endDate,
       productId: selectedProductId || undefined,
       coverDays,
       limit: 500,
@@ -118,7 +124,7 @@ export function CoverDaysModule({
     return () => {
       cancelled = true;
     };
-  }, [region, localStore, selectedProductId, coverDays]);
+  }, [region, localStore, selectedProductId, coverDays, startDate, endDate]);
 
   const applyCoverDays = (rawDays: number) => {
     const clamped = Math.round(Math.min(365, Math.max(1, rawDays)));
@@ -415,6 +421,8 @@ export function CoverDaysModule({
                   list="cover-days-ladder"
                   region={region}
                   store={localStore}
+                  startDate={startDate}
+                  endDate={endDate}
                   label="Download Graph"
                   extraParams={{
                     productId: selected.productId,
@@ -645,6 +653,8 @@ export function CoverDaysModule({
               list="cover-days-requirement"
               region={region}
               store={localStore}
+              startDate={startDate}
+              endDate={endDate}
               label={`Download ${data.coverDays}d Sheet`}
               extraParams={{ coverDays: data.coverDays, limit: 1000 }}
             />

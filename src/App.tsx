@@ -26,11 +26,12 @@ import type {
   ModuleId,
   WorkspaceOverview,
 } from './types/pio.ts';
-import { apiJson, buildScopeQuery, formatCurrency, formatNumber } from './lib/format.ts';
+import { apiJson, buildScopeQuery, formatNumber, formatShortDate } from './lib/format.ts';
 import { EmptyDataState } from './components/EmptyDataState.tsx';
 import { InfoModal, ResetModal, SettingsModal } from './components/LayoutModals.tsx';
 import { TechSpecsModal } from './components/TechSpecsModal.tsx';
 import { SearchableSelect } from './components/SearchableSelect.tsx';
+import { DateRangePicker } from './components/DateRangePicker.tsx';
 import { ImportModule, type UploadTransfer } from './components/ImportModule.tsx';
 import { ProductInfoModule } from './components/ProductInfoModule.tsx';
 import { ProductSalesModule } from './components/ProductSalesModule.tsx';
@@ -129,6 +130,8 @@ export default function App() {
   const [activeModule, setActiveModule] = useState<ModuleId>('import');
   const [region, setRegion] = useState<string>('ALL');
   const [store, setStore] = useState<string>('ALL');
+  const [startDate, setStartDate] = useState<string>('');
+  const [endDate, setEndDate] = useState<string>('');
   const [overview, setOverview] = useState<WorkspaceOverview | null>(null);
   const [activeJobs, setActiveJobs] = useState<IngestJob[]>([]);
   const [uploadTransfers, setUploadTransfers] = useState<UploadTransfer[]>([]);
@@ -160,18 +163,23 @@ export default function App() {
     flagScientificBarcodes: true,
   });
 
-  const refreshOverview = useCallback(async (reg = region, st = store) => {
-    try {
-      const data = await apiJson<WorkspaceOverview>(`/api/overview${buildScopeQuery(reg, st)}`);
-      setOverview(data);
-    } catch {
-      // keep existing state on transient error
-    }
-  }, [region, store]);
+  const refreshOverview = useCallback(
+    async (reg = region, st = store, sDate = startDate, eDate = endDate) => {
+      try {
+        const data = await apiJson<WorkspaceOverview>(
+          `/api/overview${buildScopeQuery(reg, st, { startDate: sDate, endDate: eDate })}`,
+        );
+        setOverview(data);
+      } catch {
+        // keep existing state on transient error
+      }
+    },
+    [region, store, startDate, endDate],
+  );
 
   useEffect(() => {
-    void refreshOverview(region, store);
-  }, [region, store, refreshOverview]);
+    void refreshOverview(region, store, startDate, endDate);
+  }, [region, store, startDate, endDate, refreshOverview]);
 
   // Poll running background jobs until completion
   useEffect(() => {
@@ -197,7 +205,7 @@ export default function App() {
         );
         if (!stillRunning) {
           setIsLoadingSample(false);
-          void refreshOverview(region, store);
+          void refreshOverview(region, store, startDate, endDate);
         }
       } catch {
         // retry next tick
@@ -205,7 +213,7 @@ export default function App() {
     }, 350);
 
     return () => window.clearInterval(timer);
-  }, [activeJobs, region, store, refreshOverview]);
+  }, [activeJobs, region, store, startDate, endDate, refreshOverview]);
 
   const uploadLargeFileChunked = async (file: File) => {
     const transferId = `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -342,6 +350,8 @@ export default function App() {
       const payload = await apiJson<{ job: IngestJob }>('/api/sample', { method: 'POST' });
       setRegion('ALL');
       setStore('ALL');
+      setStartDate('');
+      setEndDate('');
       setActiveJobs((prev) => [payload.job, ...prev]);
     } catch (err) {
       setIsLoadingSample(false);
@@ -354,7 +364,9 @@ export default function App() {
       await apiJson(`/api/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
       setRegion('ALL');
       setStore('ALL');
-      await refreshOverview('ALL', 'ALL');
+      setStartDate('');
+      setEndDate('');
+      await refreshOverview('ALL', 'ALL', '', '');
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Failed to remove file.');
     }
@@ -366,11 +378,13 @@ export default function App() {
       await apiJson('/api/reset', { method: 'POST' });
       setRegion('ALL');
       setStore('ALL');
+      setStartDate('');
+      setEndDate('');
       setActiveJobs([]);
       setFocusedProductId(null);
       setResetNonce((n) => n + 1);
       setActiveModule('import');
-      await refreshOverview('ALL', 'ALL');
+      await refreshOverview('ALL', 'ALL', '', '');
       setResetOpen(false);
     } finally {
       setIsResetting(false);
@@ -388,6 +402,9 @@ export default function App() {
       : overview?.stores || [];
 
   const hasData = Boolean(overview?.hasData);
+  const fullMinDate = overview?.fullDateRange?.min || overview?.dateRange?.min || '';
+  const fullMaxDate = overview?.fullDateRange?.max || overview?.dateRange?.max || '';
+  const hasDateFilter = Boolean(startDate || endDate);
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-[#FAF9F5] border-r border-[#C6C1B5]">
@@ -552,7 +569,7 @@ export default function App() {
               {MODULE_TITLES[activeModule]}
             </div>
 
-            {/* Searchable Global Region & Store Dropdowns */}
+            {/* Searchable Global Region, Store & Date Range Filter */}
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="inline-flex items-center gap-1.5">
                 <MapPin className="w-4 h-4 text-[#1C1C1A] shrink-0" />
@@ -596,6 +613,63 @@ export default function App() {
             </div>
           </div>
 
+          {/* Global Date Range Filter Strip */}
+          <div className="bg-[#FAF9F5] border border-[#DDD9CE] rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1C1C1A]">
+                <CalendarRange className="w-3.5 h-3.5 text-[#5E5C56]" />
+                <span>Date Range</span>
+              </div>
+
+              <DateRangePicker
+                startDate={startDate}
+                endDate={endDate}
+                minDate={fullMinDate}
+                maxDate={fullMaxDate}
+                disabled={!hasData}
+                onApply={(nextStart, nextEnd) => {
+                  setStartDate(nextStart);
+                  setEndDate(nextEnd);
+                }}
+              />
+
+              {hasDateFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStartDate('');
+                    setEndDate('');
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-[#C6C1B5] text-[#1C1C1A] hover:border-[#1C1C1A] transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Clear
+                </button>
+              )}
+            </div>
+
+            <div className="text-[11px] text-[#5E5C56] font-mono">
+              {hasData && overview?.dateRange ? (
+                <>
+                  Showing{' '}
+                  <span className="font-semibold text-[#1C1C1A]">
+                    {formatShortDate(overview.dateRange.min)} – {formatShortDate(overview.dateRange.max)}
+                  </span>
+                  {hasDateFilter && fullMinDate && fullMaxDate && (
+                    <span className="text-[#78756E]">
+                      {' '}
+                      (of {formatShortDate(fullMinDate)} – {formatShortDate(fullMaxDate)})
+                    </span>
+                  )}
+                </>
+              ) : hasData && hasDateFilter ? (
+                <span className="text-[#B91C1C] font-medium">No sales data in selected date range</span>
+              ) : (
+                <span>Load data to filter by dates</span>
+              )}
+            </div>
+          </div>
+
           {/* Dataset Summary Strip visible at the top of every module */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="bg-white border border-[#DDD9CE] rounded-lg px-3.5 py-2 flex items-center justify-between">
@@ -634,6 +708,8 @@ export default function App() {
               uploadTransfers={uploadTransfers}
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               currencySymbol={settings.currencySymbol}
               onUploadFiles={handleUploadFiles}
               onLoadSample={handleLoadSample}
@@ -661,6 +737,8 @@ export default function App() {
               overview={overview}
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               currencySymbol={settings.currencySymbol}
               initialProductId={focusedProductId}
             />
@@ -671,6 +749,8 @@ export default function App() {
               overview={overview}
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               currencySymbol={settings.currencySymbol}
               onSelectProduct={handleInspectProduct}
             />
@@ -680,6 +760,8 @@ export default function App() {
             <ProductContributionModule
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               currencySymbol={settings.currencySymbol}
               onSelectProduct={handleInspectProduct}
             />
@@ -689,6 +771,8 @@ export default function App() {
             <ProductConcentrationModule
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               currencySymbol={settings.currencySymbol}
               onOpenTopOfStore={(count) => {
                 setFocusedTopN({ count, nonce: Date.now() });
@@ -702,6 +786,8 @@ export default function App() {
               overview={overview}
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               currencySymbol={settings.currencySymbol}
             />
           )}
@@ -711,6 +797,8 @@ export default function App() {
               overview={overview}
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               defaultTopN={settings.defaultTopN}
               defaultBottomN={settings.defaultBottomN}
               initialTopN={focusedTopN}
@@ -727,6 +815,8 @@ export default function App() {
             <BasketBundlesModule
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               currencySymbol={settings.currencySymbol}
             />
           )}
@@ -735,6 +825,8 @@ export default function App() {
             <TimingAnalysisModule
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               currencySymbol={settings.currencySymbol}
             />
           )}
@@ -744,6 +836,8 @@ export default function App() {
               overview={overview}
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               settings={settings}
               currencySymbol={settings.currencySymbol}
             />
@@ -754,6 +848,8 @@ export default function App() {
               overview={overview}
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               currencySymbol={settings.currencySymbol}
               initialProductId={focusedProductId}
             />
@@ -764,6 +860,8 @@ export default function App() {
               overview={overview}
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               currencySymbol={settings.currencySymbol}
               initialProductId={focusedProductId}
             />
@@ -774,6 +872,8 @@ export default function App() {
               overview={overview}
               region={region}
               store={store}
+              startDate={startDate}
+              endDate={endDate}
               currencySymbol={settings.currencySymbol}
               initialProductId={focusedProductId}
             />
@@ -785,6 +885,8 @@ export default function App() {
                 overview={overview}
                 region={region}
                 store={store}
+                startDate={startDate}
+                endDate={endDate}
                 currencySymbol={settings.currencySymbol}
                 isActive={activeModule === 'stock-transfer'}
                 resetNonce={resetNonce}

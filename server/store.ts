@@ -87,11 +87,16 @@ export interface DailyAgg {
   revenue: number;
   qty: number;
   orders: number;
+  discount: number;
+  voidAmount: number;
+  voidCount: number;
+  lineCount: number;
 }
 
 export interface TimingAgg {
   storeKey: string;
   region: string;
+  date: string;
   weekdayIndex: number;
   hour: number;
   revenue: number;
@@ -119,6 +124,7 @@ export interface PaymentModeAgg {
 export interface BundleAgg {
   storeKey: string;
   region: string;
+  date: string;
   bundleName: string;
   lines: number;
   orders: number;
@@ -130,8 +136,27 @@ export interface BundleAgg {
 
 export interface CompactBasketOrder {
   storeIdx: number;
+  dateIdx: number;
   revenue: number;
   itemIndices: Uint32Array;
+}
+
+export interface DailyPSIndex {
+  length: number;
+  storeDict: string[];
+  regionDict: string[];
+  productDict: string[];
+  dateDict: string[];
+  storeIdx: Uint32Array;
+  prodIdx: Uint32Array;
+  dateIdx: Int32Array;
+  qty: Float64Array;
+  revenue: Float64Array;
+  discount: Float64Array;
+  voidAmt: Float64Array;
+  orders: Uint32Array;
+  voidLines: Uint32Array;
+  lines: Uint32Array;
 }
 
 export interface IssueBucket {
@@ -145,6 +170,7 @@ export interface DatasetSlice {
   stores: Map<string, StoreMeta>;
   products: Map<string, ProductMeta>;
   productStoreStats: Map<string, ProductStoreAgg>;
+  dailyPS: DailyPSIndex;
   dailyStoreStats: Map<string, DailyAgg>;
   productDailyStats: Map<string, Map<string, { revenue: number; qty: number; orders: number }>>; // productId -> (region\x1fdate -> stats)
   timingStats: Map<string, TimingAgg>;
@@ -153,10 +179,12 @@ export interface DatasetSlice {
   bundleStats: Map<string, BundleAgg>;
   basketProductDict: string[];
   basketStoreDict: Array<{ storeKey: string; region: string }>;
+  basketDateDict: string[];
   basketOrders: CompactBasketOrder[];
   dataIssues: {
     totalRows: number;
     counts: Map<string, IssueBucket>;
+    countsByDate: Map<string, Map<string, IssueBucket>>;
     samples: DataIssueSample[];
     highDiscountRows: Array<{
       discountPct: number;
@@ -245,6 +273,49 @@ export const ISSUE_CATALOG: Record<
 export interface ScopeFilter {
   region?: string;
   store?: string;
+  startDate?: string;
+  endDate?: string;
+}
+
+interface NormalizedScopeFilter {
+  region?: string;
+  store?: string;
+  startDate?: string;
+  endDate?: string;
+  hasDateFilter: boolean;
+}
+
+function cleanIsoDate(d?: string): string | undefined {
+  if (!d) return undefined;
+  const t = d.trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : undefined;
+}
+
+function normalizeScopeFilter(filter: ScopeFilter): NormalizedScopeFilter {
+  const region = filter.region && filter.region !== 'ALL' ? filter.region : undefined;
+  const store = filter.store && filter.store !== 'ALL' ? filter.store : undefined;
+  let startDate = cleanIsoDate(filter.startDate);
+  let endDate = cleanIsoDate(filter.endDate);
+  if (startDate && endDate && startDate > endDate) {
+    const tmp = startDate;
+    startDate = endDate;
+    endDate = tmp;
+  }
+  return {
+    region,
+    store,
+    startDate,
+    endDate,
+    hasDateFilter: Boolean(startDate || endDate),
+  };
+}
+
+function matchesDate(date: string, startDate?: string, endDate?: string): boolean {
+  if (!startDate && !endDate) return true;
+  if (!date) return false;
+  if (startDate && date < startDate) return false;
+  if (endDate && date > endDate) return false;
+  return true;
 }
 
 function matchesScope(region: string, storeKey: string, filter: ScopeFilter): boolean {
@@ -257,13 +328,69 @@ function matchesScope(region: string, storeKey: string, filter: ScopeFilter): bo
   return true;
 }
 
+function isoToEpochDay(iso: string): number {
+  const y = Number(iso.slice(0, 4));
+  const m = Number(iso.slice(5, 7));
+  const d = Number(iso.slice(8, 10));
+  if (!y || !m || !d) return 0;
+  return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+}
+
+function popcount32(n: number): number {
+  let x = n >>> 0;
+  let c = 0;
+  while (x) {
+    x &= x - 1;
+    c += 1;
+  }
+  return c;
+}
+
+function countMaskBits(words: number[]): number {
+  let total = 0;
+  for (let i = 0; i < words.length; i++) {
+    if (words[i]) total += popcount32(words[i]);
+  }
+  return total;
+}
+
+function markDateBit(words: number[], bitIdx: number): void {
+  const w = bitIdx >>> 5;
+  while (words.length <= w) words.push(0);
+  words[w] |= 1 << (bitIdx & 31);
+}
+
+function buildDpsMasks(
+  dps: DailyPSIndex,
+  norm: NormalizedScopeFilter,
+): { dateAllowed: Uint8Array; storeAllowed: Uint8Array } {
+  const dateAllowed = new Uint8Array(dps.dateDict.length);
+  for (let i = 0; i < dps.dateDict.length; i++) {
+    dateAllowed[i] = matchesDate(dps.dateDict[i], norm.startDate, norm.endDate) ? 1 : 0;
+  }
+  const storeAllowed = new Uint8Array(dps.storeDict.length);
+  for (let i = 0; i < dps.storeDict.length; i++) {
+    storeAllowed[i] = matchesScope(dps.regionDict[i], dps.storeDict[i], norm) ? 1 : 0;
+  }
+  return { dateAllowed, storeAllowed };
+}
+
+type MergedProductsResult = {
+  items: ProductListItem[];
+  totalRevenue: number;
+  totalQuantity: number;
+  totalOrders: number;
+  activeStores: number;
+};
+
 class AnalyticsStore {
   private slices = new Map<string, DatasetSlice>();
   private dataVersion = 0;
-  private demandIndexCache: {
-    version: number;
-    value: ReturnType<AnalyticsStore['computeStoreProductDemandIndex']>;
-  } | null = null;
+  private mergedProductsCache = new Map<string, MergedProductsResult>();
+  private demandIndexCache = new Map<
+    string,
+    ReturnType<AnalyticsStore['computeStoreProductDemandIndex']>
+  >();
 
   getDataVersion(): number {
     return this.dataVersion;
@@ -295,14 +422,16 @@ class AnalyticsStore {
   addSlice(slice: DatasetSlice): void {
     this.slices.set(slice.summary.fileId, slice);
     this.dataVersion += 1;
-    this.demandIndexCache = null;
+    this.mergedProductsCache.clear();
+    this.demandIndexCache.clear();
   }
 
   removeFile(fileId: string): boolean {
     const deleted = this.slices.delete(fileId);
     if (deleted) {
       this.dataVersion += 1;
-      this.demandIndexCache = null;
+      this.mergedProductsCache.clear();
+      this.demandIndexCache.clear();
     }
     return deleted;
   }
@@ -310,7 +439,8 @@ class AnalyticsStore {
   reset(): void {
     this.slices.clear();
     this.dataVersion += 1;
-    this.demandIndexCache = null;
+    this.mergedProductsCache.clear();
+    this.demandIndexCache.clear();
   }
 
   hasData(): boolean {
@@ -322,6 +452,7 @@ class AnalyticsStore {
   }
 
   getOverview(filter: ScopeFilter = {}): WorkspaceOverview {
+    const norm = normalizeScopeFilter(filter);
     const files = this.getFiles();
     if (files.length === 0) {
       return {
@@ -334,6 +465,7 @@ class AnalyticsStore {
         brands: [],
         units: [],
         dateRange: null,
+        fullDateRange: null,
         observedDays: 0,
         categorySubCategories: {},
         totals: {
@@ -372,6 +504,8 @@ class AnalyticsStore {
       }
     >();
 
+    let fullMinDate = '';
+    let fullMaxDate = '';
     let minDate = '';
     let maxDate = '';
 
@@ -393,17 +527,19 @@ class AnalyticsStore {
       for (const st of slice.stores.values()) {
         allRegions.add(st.region);
         const existing = allStoresMap.get(st.storeKey);
+        const revDelta = norm.hasDateFilter ? 0 : st.revenue;
+        const ordDelta = norm.hasDateFilter ? 0 : st.orders;
         if (existing) {
-          existing.revenue += st.revenue;
-          existing.orders += st.orders;
+          existing.revenue += revDelta;
+          existing.orders += ordDelta;
         } else {
           allStoresMap.set(st.storeKey, {
             storeKey: st.storeKey,
             storeCode: st.storeCode,
             storeName: st.storeName,
             region: st.region,
-            revenue: st.revenue,
-            orders: st.orders,
+            revenue: revDelta,
+            orders: ordDelta,
           });
         }
 
@@ -420,22 +556,24 @@ class AnalyticsStore {
           };
           regionAgg.set(st.region, rAgg);
         }
-        rAgg.stores.add(st.storeKey);
-        rAgg.orders += st.orders;
-        rAgg.revenue += st.revenue;
-        rAgg.quantity += st.quantity;
-        rAgg.discount += st.discount;
-        rAgg.voidAmount += st.voidAmount;
+        if (!norm.hasDateFilter) {
+          rAgg.stores.add(st.storeKey);
+          rAgg.orders += st.orders;
+          rAgg.revenue += st.revenue;
+          rAgg.quantity += st.quantity;
+          rAgg.discount += st.discount;
+          rAgg.voidAmount += st.voidAmount;
 
-        if (matchesScope(st.region, st.storeKey, filter)) {
-          scopedStores.add(st.storeKey);
-          totalRows += st.lineCount;
-          totalOrders += st.orders;
-          totalRevenue += st.revenue;
-          totalQty += st.quantity;
-          totalDiscount += st.discount;
-          totalVoidAmount += st.voidAmount;
-          totalVoidCount += st.voidCount;
+          if (matchesScope(st.region, st.storeKey, norm)) {
+            scopedStores.add(st.storeKey);
+            totalRows += st.lineCount;
+            totalOrders += st.orders;
+            totalRevenue += st.revenue;
+            totalQty += st.quantity;
+            totalDiscount += st.discount;
+            totalVoidAmount += st.voidAmount;
+            totalVoidCount += st.voidCount;
+          }
         }
       }
 
@@ -456,22 +594,72 @@ class AnalyticsStore {
         if (p.unit) unitsSet.add(p.unit);
       }
 
-      for (const ps of slice.productStoreStats.values()) {
-        const rAgg = regionAgg.get(ps.region);
-        if (rAgg) rAgg.products.add(ps.productId);
-        if (matchesScope(ps.region, ps.storeKey, filter)) {
-          scopedProducts.add(ps.productId);
+      if (!norm.hasDateFilter) {
+        for (const ps of slice.productStoreStats.values()) {
+          const rAgg = regionAgg.get(ps.region);
+          if (rAgg) rAgg.products.add(ps.productId);
+          if (matchesScope(ps.region, ps.storeKey, norm)) {
+            scopedProducts.add(ps.productId);
+          }
+        }
+      } else {
+        const dps = slice.dailyPS;
+        const { dateAllowed, storeAllowed } = buildDpsMasks(dps, norm);
+        for (let i = 0; i < dps.length; i++) {
+          const dIdx = dps.dateIdx[i];
+          if (dIdx < 0 || !dateAllowed[dIdx]) continue;
+          const sIdx = dps.storeIdx[i];
+          const pid = dps.productDict[dps.prodIdx[i]];
+          const reg = dps.regionDict[sIdx];
+          const rAgg = regionAgg.get(reg);
+          if (rAgg) rAgg.products.add(pid);
+          if (storeAllowed[sIdx]) {
+            scopedProducts.add(pid);
+          }
         }
       }
 
       for (const b of slice.bundleStats.values()) {
-        if (matchesScope(b.region, b.storeKey, filter)) {
+        if (!matchesDate(b.date, norm.startDate, norm.endDate)) continue;
+        if (matchesScope(b.region, b.storeKey, norm)) {
           totalBundleRevenue += b.revenue;
         }
       }
 
       for (const d of slice.dailyStoreStats.values()) {
-        if (!matchesScope(d.region, d.storeKey, filter)) continue;
+        if (!fullMinDate || d.date < fullMinDate) fullMinDate = d.date;
+        if (!fullMaxDate || d.date > fullMaxDate) fullMaxDate = d.date;
+
+        if (!matchesDate(d.date, norm.startDate, norm.endDate)) continue;
+
+        if (norm.hasDateFilter) {
+          const existingStore = allStoresMap.get(d.storeKey);
+          if (existingStore) {
+            existingStore.revenue += d.revenue;
+            existingStore.orders += d.orders;
+          }
+          const rAgg = regionAgg.get(d.region);
+          if (rAgg) {
+            rAgg.stores.add(d.storeKey);
+            rAgg.orders += d.orders;
+            rAgg.revenue += d.revenue;
+            rAgg.quantity += d.qty;
+            rAgg.discount += d.discount;
+            rAgg.voidAmount += d.voidAmount;
+          }
+          if (matchesScope(d.region, d.storeKey, norm)) {
+            scopedStores.add(d.storeKey);
+            totalRows += d.lineCount;
+            totalOrders += d.orders;
+            totalRevenue += d.revenue;
+            totalQty += d.qty;
+            totalDiscount += d.discount;
+            totalVoidAmount += d.voidAmount;
+            totalVoidCount += d.voidCount;
+          }
+        }
+
+        if (!matchesScope(d.region, d.storeKey, norm)) continue;
         observedDates.add(d.date);
         if (!minDate || d.date < minDate) minDate = d.date;
         if (!maxDate || d.date > maxDate) maxDate = d.date;
@@ -512,6 +700,7 @@ class AnalyticsStore {
       brands: Array.from(brandsSet).sort(),
       units: Array.from(unitsSet).sort(),
       dateRange: minDate ? { min: minDate, max: maxDate } : null,
+      fullDateRange: fullMinDate ? { min: fullMinDate, max: fullMaxDate } : null,
       observedDays: observedDates.size,
       categorySubCategories,
       totals: {
@@ -530,13 +719,12 @@ class AnalyticsStore {
     };
   }
 
-  private getMergedProducts(filter: ScopeFilter): {
-    items: ProductListItem[];
-    totalRevenue: number;
-    totalQuantity: number;
-    totalOrders: number;
-    activeStores: number;
-  } {
+  private getMergedProducts(filter: ScopeFilter): MergedProductsResult {
+    const norm = normalizeScopeFilter(filter);
+    const cacheKey = `${this.dataVersion}|${norm.region || ''}|${norm.store || ''}|${norm.startDate || ''}|${norm.endDate || ''}`;
+    const cached = this.mergedProductsCache.get(cacheKey);
+    if (cached) return cached;
+
     const prodMeta = new Map<
       string,
       {
@@ -570,10 +758,20 @@ class AnalyticsStore {
     let totalOrders = 0;
 
     for (const slice of this.slices.values()) {
-      for (const st of slice.stores.values()) {
-        if (matchesScope(st.region, st.storeKey, filter)) {
-          activeStoreSet.add(st.storeKey);
-          totalOrders += st.orders;
+      if (!norm.hasDateFilter) {
+        for (const st of slice.stores.values()) {
+          if (matchesScope(st.region, st.storeKey, norm)) {
+            activeStoreSet.add(st.storeKey);
+            totalOrders += st.orders;
+          }
+        }
+      } else {
+        for (const d of slice.dailyStoreStats.values()) {
+          if (!matchesDate(d.date, norm.startDate, norm.endDate)) continue;
+          if (matchesScope(d.region, d.storeKey, norm)) {
+            activeStoreSet.add(d.storeKey);
+            totalOrders += d.orders;
+          }
         }
       }
 
@@ -605,28 +803,60 @@ class AnalyticsStore {
         }
       }
 
-      for (const ps of slice.productStoreStats.values()) {
-        if (!matchesScope(ps.region, ps.storeKey, filter)) continue;
-        let agg = prodAgg.get(ps.productId);
-        if (!agg) {
-          agg = {
-            qty: 0,
-            revenue: 0,
-            discount: 0,
-            voidCount: 0,
-            voidAmount: 0,
-            orderCount: 0,
-            stores: new Set(),
-          };
-          prodAgg.set(ps.productId, agg);
+      if (!norm.hasDateFilter) {
+        for (const ps of slice.productStoreStats.values()) {
+          if (!matchesScope(ps.region, ps.storeKey, norm)) continue;
+          let agg = prodAgg.get(ps.productId);
+          if (!agg) {
+            agg = {
+              qty: 0,
+              revenue: 0,
+              discount: 0,
+              voidCount: 0,
+              voidAmount: 0,
+              orderCount: 0,
+              stores: new Set(),
+            };
+            prodAgg.set(ps.productId, agg);
+          }
+          agg.qty += ps.qty;
+          agg.revenue += ps.revenue;
+          agg.discount += ps.discount;
+          agg.voidCount += ps.voidLines;
+          agg.voidAmount += ps.voidAmt;
+          agg.orderCount += ps.orderCount;
+          agg.stores.add(ps.storeKey);
         }
-        agg.qty += ps.qty;
-        agg.revenue += ps.revenue;
-        agg.discount += ps.discount;
-        agg.voidCount += ps.voidLines;
-        agg.voidAmount += ps.voidAmt;
-        agg.orderCount += ps.orderCount;
-        agg.stores.add(ps.storeKey);
+      } else {
+        const dps = slice.dailyPS;
+        const { dateAllowed, storeAllowed } = buildDpsMasks(dps, norm);
+        for (let i = 0; i < dps.length; i++) {
+          const dIdx = dps.dateIdx[i];
+          if (dIdx < 0 || !dateAllowed[dIdx]) continue;
+          const sIdx = dps.storeIdx[i];
+          if (!storeAllowed[sIdx]) continue;
+          const productId = dps.productDict[dps.prodIdx[i]];
+          let agg = prodAgg.get(productId);
+          if (!agg) {
+            agg = {
+              qty: 0,
+              revenue: 0,
+              discount: 0,
+              voidCount: 0,
+              voidAmount: 0,
+              orderCount: 0,
+              stores: new Set(),
+            };
+            prodAgg.set(productId, agg);
+          }
+          agg.qty += dps.qty[i];
+          agg.revenue += dps.revenue[i];
+          agg.discount += dps.discount[i];
+          agg.voidCount += dps.voidLines[i];
+          agg.voidAmount += dps.voidAmt[i];
+          agg.orderCount += dps.orders[i];
+          agg.stores.add(dps.storeDict[sIdx]);
+        }
       }
     }
 
@@ -671,18 +901,26 @@ class AnalyticsStore {
       item.rankByRevenue = idx + 1;
     });
 
-    return {
+    const res: MergedProductsResult = {
       items,
       totalRevenue,
       totalQuantity,
       totalOrders,
       activeStores: activeStoreSet.size,
     };
+    if (this.mergedProductsCache.size >= 12) {
+      const oldestKey = this.mergedProductsCache.keys().next().value;
+      if (oldestKey !== undefined) this.mergedProductsCache.delete(oldestKey);
+    }
+    this.mergedProductsCache.set(cacheKey, res);
+    return res;
   }
 
   getProductsList(params: {
     region?: string;
     store?: string;
+    startDate?: string;
+    endDate?: string;
     category?: string;
     subCategory?: string;
     brand?: string;
@@ -691,7 +929,12 @@ class AnalyticsStore {
     sortBy?: 'revenue' | 'quantity' | 'orders' | 'discount' | 'name';
     limit?: number;
   }): { items: ProductListItem[]; totalMatched: number } {
-    const { items } = this.getMergedProducts({ region: params.region, store: params.store });
+    const { items } = this.getMergedProducts({
+      region: params.region,
+      store: params.store,
+      startDate: params.startDate,
+      endDate: params.endDate,
+    });
     const q = (params.search || '').trim().toLowerCase();
 
     let filtered = items.filter((p) => {
@@ -732,7 +975,8 @@ class AnalyticsStore {
   }
 
   getProductDetail(productId: string, filter: ScopeFilter = {}): ProductDetailResponse | null {
-    const { items, activeStores } = this.getMergedProducts(filter);
+    const norm = normalizeScopeFilter(filter);
+    const { items, activeStores } = this.getMergedProducts(norm);
     const product = items.find((p) => p.productId === productId);
     if (!product) return null;
 
@@ -761,58 +1005,72 @@ class AnalyticsStore {
       for (const st of slice.stores.values()) {
         storeMetaLookup.set(st.storeKey, st);
       }
-      for (const ps of slice.productStoreStats.values()) {
-        if (ps.productId !== productId) continue;
-        if (!matchesScope(ps.region, ps.storeKey, filter)) continue;
-        const stInfo = storeMetaLookup.get(ps.storeKey);
 
-        let entry = storeMap.get(ps.storeKey);
-        if (!entry) {
-          entry = {
-            storeKey: ps.storeKey,
-            storeCode: stInfo?.storeCode || '',
-            storeName: stInfo?.storeName || ps.storeKey,
-            region: ps.region,
-            revenue: 0,
-            quantity: 0,
-            orders: 0,
-            discount: 0,
-            voidAmount: 0,
-          };
-          storeMap.set(ps.storeKey, entry);
-        }
-        entry.revenue += ps.revenue;
-        entry.quantity += ps.qty;
-        entry.orders += ps.orderCount;
-        entry.discount += ps.discount;
-        entry.voidAmount += ps.voidAmt;
+      const dps = slice.dailyPS;
+      const targetProdIdx = dps.productDict.indexOf(productId);
+      if (targetProdIdx >= 0) {
+        const { dateAllowed, storeAllowed } = buildDpsMasks(dps, norm);
+        for (let i = 0; i < dps.length; i++) {
+          if (dps.prodIdx[i] !== targetProdIdx) continue;
+          const dIdx = dps.dateIdx[i];
+          if (dIdx < 0) {
+            if (norm.hasDateFilter) continue;
+          } else if (!dateAllowed[dIdx]) {
+            continue;
+          }
+          const sIdx = dps.storeIdx[i];
+          if (!storeAllowed[sIdx]) continue;
 
-        let reg = regionMap.get(ps.region);
-        if (!reg) {
-          reg = { region: ps.region, revenue: 0, quantity: 0, orders: 0, stores: new Set() };
-          regionMap.set(ps.region, reg);
-        }
-        reg.revenue += ps.revenue;
-        reg.quantity += ps.qty;
-        reg.orders += ps.orderCount;
-        reg.stores.add(ps.storeKey);
-      }
+          const storeKey = dps.storeDict[sIdx];
+          const regName = dps.regionDict[sIdx];
+          const stInfo = storeMetaLookup.get(storeKey);
+          const rev = dps.revenue[i];
+          const qty = dps.qty[i];
+          const ord = dps.orders[i];
+          const disc = dps.discount[i];
+          const vAmt = dps.voidAmt[i];
 
-      // O(1) product daily trend lookup (scoped by region if provided)
-      const prodDays = slice.productDailyStats.get(productId);
-      if (prodDays) {
-        for (const [key, val] of prodDays.entries()) {
-          const sep = key.indexOf('\x1f');
-          const reg = key.slice(0, sep);
-          const date = key.slice(sep + 1);
-          if (filter.region && filter.region !== 'ALL' && reg !== filter.region) continue;
-          const ex = dailyMap.get(date);
-          if (ex) {
-            ex.revenue += val.revenue;
-            ex.quantity += val.qty;
-            ex.orders += val.orders;
-          } else {
-            dailyMap.set(date, { revenue: val.revenue, quantity: val.qty, orders: val.orders });
+          let entry = storeMap.get(storeKey);
+          if (!entry) {
+            entry = {
+              storeKey,
+              storeCode: stInfo?.storeCode || '',
+              storeName: stInfo?.storeName || storeKey,
+              region: regName,
+              revenue: 0,
+              quantity: 0,
+              orders: 0,
+              discount: 0,
+              voidAmount: 0,
+            };
+            storeMap.set(storeKey, entry);
+          }
+          entry.revenue += rev;
+          entry.quantity += qty;
+          entry.orders += ord;
+          entry.discount += disc;
+          entry.voidAmount += vAmt;
+
+          let reg = regionMap.get(regName);
+          if (!reg) {
+            reg = { region: regName, revenue: 0, quantity: 0, orders: 0, stores: new Set() };
+            regionMap.set(regName, reg);
+          }
+          reg.revenue += rev;
+          reg.quantity += qty;
+          reg.orders += ord;
+          reg.stores.add(storeKey);
+
+          if (dIdx >= 0) {
+            const dt = dps.dateDict[dIdx];
+            const ex = dailyMap.get(dt);
+            if (ex) {
+              ex.revenue += rev;
+              ex.quantity += qty;
+              ex.orders += ord;
+            } else {
+              dailyMap.set(dt, { revenue: rev, quantity: qty, orders: ord });
+            }
           }
         }
       }
@@ -866,13 +1124,23 @@ class AnalyticsStore {
   getProductSales(params: {
     region?: string;
     store?: string;
+    startDate?: string;
+    endDate?: string;
     category?: string;
     sortBy?: 'revenue' | 'quantity' | 'orders';
     limit?: number;
   }): ProductSalesResponse {
-    const list = this.getProductsList({
+    const norm = normalizeScopeFilter({
       region: params.region,
       store: params.store,
+      startDate: params.startDate,
+      endDate: params.endDate,
+    });
+    const list = this.getProductsList({
+      region: norm.region,
+      store: norm.store,
+      startDate: norm.startDate,
+      endDate: norm.endDate,
       category: params.category,
       sortBy: params.sortBy || 'revenue',
       limit: params.limit || 100,
@@ -881,10 +1149,24 @@ class AnalyticsStore {
     const dailyMap = new Map<string, { revenue: number; quantity: number; orders: number }>();
     const regionMap = new Map<string, { revenue: number; quantity: number; orders: number }>();
 
-    const filter: ScopeFilter = { region: params.region, store: params.store };
     for (const slice of this.slices.values()) {
       for (const d of slice.dailyStoreStats.values()) {
-        if (!matchesScope(d.region, d.storeKey, filter)) continue;
+        if (!matchesDate(d.date, norm.startDate, norm.endDate)) continue;
+        if (norm.hasDateFilter && (!norm.store || d.storeKey === norm.store)) {
+          const rEx = regionMap.get(d.region);
+          if (rEx) {
+            rEx.revenue += d.revenue;
+            rEx.quantity += d.qty;
+            rEx.orders += d.orders;
+          } else {
+            regionMap.set(d.region, {
+              revenue: d.revenue,
+              quantity: d.qty,
+              orders: d.orders,
+            });
+          }
+        }
+        if (!matchesScope(d.region, d.storeKey, norm)) continue;
         const ex = dailyMap.get(d.date);
         if (ex) {
           ex.revenue += d.revenue;
@@ -895,20 +1177,22 @@ class AnalyticsStore {
         }
       }
 
-      for (const st of slice.stores.values()) {
-        // Region comparison shows all regions (unless store filter narrows it)
-        if (filter.store && filter.store !== 'ALL' && st.storeKey !== filter.store) continue;
-        const ex = regionMap.get(st.region);
-        if (ex) {
-          ex.revenue += st.revenue;
-          ex.quantity += st.quantity;
-          ex.orders += st.orders;
-        } else {
-          regionMap.set(st.region, {
-            revenue: st.revenue,
-            quantity: st.quantity,
-            orders: st.orders,
-          });
+      if (!norm.hasDateFilter) {
+        for (const st of slice.stores.values()) {
+          // Region comparison shows all regions (unless store filter narrows it)
+          if (norm.store && st.storeKey !== norm.store) continue;
+          const ex = regionMap.get(st.region);
+          if (ex) {
+            ex.revenue += st.revenue;
+            ex.quantity += st.quantity;
+            ex.orders += st.orders;
+          } else {
+            regionMap.set(st.region, {
+              revenue: st.revenue,
+              quantity: st.quantity,
+              orders: st.orders,
+            });
+          }
         }
       }
     }
@@ -1191,9 +1475,16 @@ class AnalyticsStore {
     locationDimension?: 'region' | 'store';
     region?: string;
     store?: string;
+    startDate?: string;
+    endDate?: string;
   }): ProductComparisonResponse {
-    const filter: ScopeFilter = { region: params.region, store: params.store };
-    const { items, totalOrders } = this.getMergedProducts(filter);
+    const norm = normalizeScopeFilter({
+      region: params.region,
+      store: params.store,
+      startDate: params.startDate,
+      endDate: params.endDate,
+    });
+    const { items, totalOrders } = this.getMergedProducts(norm);
     const selectedIds = params.productIds.length > 0 ? params.productIds : items.slice(0, 4).map((p) => p.productId);
 
     const selected = selectedIds
@@ -1258,40 +1549,89 @@ class AnalyticsStore {
       for (const slice of this.slices.values()) {
         for (const st of slice.stores.values()) {
           storeLookup.set(st.storeKey, st);
-          if (dim === 'store' && params.region && params.region !== 'ALL' && st.region !== params.region) {
-            continue;
+          if (!norm.hasDateFilter) {
+            if (dim === 'store' && norm.region && st.region !== norm.region) {
+              continue;
+            }
+            const key = dim === 'region' ? st.region : st.storeKey;
+            locOrders.set(key, (locOrders.get(key) || 0) + st.orders);
           }
-          const key = dim === 'region' ? st.region : st.storeKey;
-          locOrders.set(key, (locOrders.get(key) || 0) + st.orders);
         }
 
-        for (const ps of slice.productStoreStats.values()) {
-          if (ps.productId !== targetId) continue;
-          if (dim === 'store' && params.region && params.region !== 'ALL' && ps.region !== params.region) {
-            continue;
+        if (!norm.hasDateFilter) {
+          for (const ps of slice.productStoreStats.values()) {
+            if (ps.productId !== targetId) continue;
+            if (dim === 'store' && norm.region && ps.region !== norm.region) {
+              continue;
+            }
+            const key = dim === 'region' ? ps.region : ps.storeKey;
+            const st = storeLookup.get(ps.storeKey);
+            let entry = locAgg.get(key);
+            if (!entry) {
+              entry = {
+                location: dim === 'region' ? ps.region : st?.storeName || ps.storeKey,
+                subLabel: dim === 'region' ? 'Region' : `${st?.storeCode || ''} · ${ps.region}`,
+                revenue: 0,
+                quantity: 0,
+                orders: 0,
+                discount: 0,
+                voidCount: 0,
+                voidAmount: 0,
+              };
+              locAgg.set(key, entry);
+            }
+            entry.revenue += ps.revenue;
+            entry.quantity += ps.qty;
+            entry.orders += ps.orderCount;
+            entry.discount += ps.discount;
+            entry.voidCount += ps.voidLines;
+            entry.voidAmount += ps.voidAmt;
           }
-          const key = dim === 'region' ? ps.region : ps.storeKey;
-          const st = storeLookup.get(ps.storeKey);
-          let entry = locAgg.get(key);
-          if (!entry) {
-            entry = {
-              location: dim === 'region' ? ps.region : st?.storeName || ps.storeKey,
-              subLabel: dim === 'region' ? 'Region' : `${st?.storeCode || ''} · ${ps.region}`,
-              revenue: 0,
-              quantity: 0,
-              orders: 0,
-              discount: 0,
-              voidCount: 0,
-              voidAmount: 0,
-            };
-            locAgg.set(key, entry);
+        } else {
+          for (const d of slice.dailyStoreStats.values()) {
+            if (!matchesDate(d.date, norm.startDate, norm.endDate)) continue;
+            if (dim === 'store' && norm.region && d.region !== norm.region) continue;
+            const key = dim === 'region' ? d.region : d.storeKey;
+            locOrders.set(key, (locOrders.get(key) || 0) + d.orders);
           }
-          entry.revenue += ps.revenue;
-          entry.quantity += ps.qty;
-          entry.orders += ps.orderCount;
-          entry.discount += ps.discount;
-          entry.voidCount += ps.voidLines;
-          entry.voidAmount += ps.voidAmt;
+
+          const dps = slice.dailyPS;
+          const targetProdIdx = dps.productDict.indexOf(targetId);
+          if (targetProdIdx >= 0) {
+            const { dateAllowed } = buildDpsMasks(dps, norm);
+            for (let i = 0; i < dps.length; i++) {
+              if (dps.prodIdx[i] !== targetProdIdx) continue;
+              const dIdx = dps.dateIdx[i];
+              if (dIdx < 0 || !dateAllowed[dIdx]) continue;
+              const sIdx = dps.storeIdx[i];
+              const reg = dps.regionDict[sIdx];
+              const storeKey = dps.storeDict[sIdx];
+              if (dim === 'store' && norm.region && reg !== norm.region) continue;
+
+              const key = dim === 'region' ? reg : storeKey;
+              const st = storeLookup.get(storeKey);
+              let entry = locAgg.get(key);
+              if (!entry) {
+                entry = {
+                  location: dim === 'region' ? reg : st?.storeName || storeKey,
+                  subLabel: dim === 'region' ? 'Region' : `${st?.storeCode || ''} · ${reg}`,
+                  revenue: 0,
+                  quantity: 0,
+                  orders: 0,
+                  discount: 0,
+                  voidCount: 0,
+                  voidAmount: 0,
+                };
+                locAgg.set(key, entry);
+              }
+              entry.revenue += dps.revenue[i];
+              entry.quantity += dps.qty[i];
+              entry.orders += dps.orders[i];
+              entry.discount += dps.discount[i];
+              entry.voidCount += dps.voidLines[i];
+              entry.voidAmount += dps.voidAmt[i];
+            }
+          }
         }
       }
 
@@ -1328,13 +1668,20 @@ class AnalyticsStore {
   getTopOfStore(params: {
     region?: string;
     store?: string;
+    startDate?: string;
+    endDate?: string;
     category?: string;
     subCategory?: string;
     topN?: number;
     bottomN?: number;
     metric?: 'revenue' | 'quantity' | 'orders';
   }): TopOfStoreResponse {
-    const filter: ScopeFilter = { region: params.region, store: params.store };
+    const filter: ScopeFilter = {
+      region: params.region,
+      store: params.store,
+      startDate: params.startDate,
+      endDate: params.endDate,
+    };
     const { items } = this.getMergedProducts(filter);
     const filtered = items.filter((p) => {
       if (params.category && params.category !== 'ALL' && p.category !== params.category) {
@@ -1379,26 +1726,23 @@ class AnalyticsStore {
   getPrediction(params: {
     region?: string;
     store?: string;
+    startDate?: string;
+    endDate?: string;
     productId?: string;
     forecastDays?: number;
     limit?: number;
   }): PredictionResponse {
     const forecastDays = Math.round(Math.min(365, Math.max(1, params.forecastDays ?? 30)));
-    const filter: ScopeFilter = { region: params.region, store: params.store };
+    const norm = normalizeScopeFilter({
+      region: params.region,
+      store: params.store,
+      startDate: params.startDate,
+      endDate: params.endDate,
+    });
     const limit = Math.min(Math.max(params.limit || 200, 10), 5000);
 
-    const popcount32 = (mask: number): number => {
-      let n = mask >>> 0;
-      let c = 0;
-      while (n) {
-        n &= n - 1;
-        c += 1;
-      }
-      return c;
-    };
-
     const computeBucketMomentumPct = (buckets: [number, number, number, number, number]): number => {
-      // OLS normalized slope across non-zero chronological 6-day buckets
+      // OLS normalized slope across non-zero chronological buckets
       const pts: Array<{ x: number; y: number }> = [];
       for (let i = 0; i < 5; i++) {
         if (buckets[i] > 0) pts.push({ x: i, y: buckets[i] });
@@ -1415,7 +1759,7 @@ class AnalyticsStore {
       }
       if (den === 0) return 0;
       const slopePerBucket = num / den;
-      // Full-month change ratio (4 bucket steps) clamped smoothly to [-28%, +35%]
+      // Full-period change ratio (4 bucket steps) clamped smoothly to [-28%, +35%]
       const rawPct = ((slopePerBucket * 4) / meanY) * 100;
       return Math.max(-28, Math.min(35, rawPct));
     };
@@ -1457,21 +1801,31 @@ class AnalyticsStore {
     const weekdayDateSets = Array.from({ length: 7 }, () => new Set<string>());
     const hourRev = new Array<number>(24).fill(0);
 
-    // Aggregate per (storeKey, productId) or per productId across scoped stores
-    const isSingleStore = Boolean(filter.store && filter.store !== 'ALL');
+    const isSingleStore = Boolean(norm.store);
 
     for (const slice of this.slices.values()) {
       for (const st of slice.stores.values()) {
         const ex = storeMap.get(st.storeKey);
         if (ex) {
-          ex.revenue += st.revenue;
-          ex.quantity += st.quantity;
-          ex.orders += st.orders;
-          ex.discount += st.discount;
-          ex.voidAmount += st.voidAmount;
-          ex.lineCount += st.lineCount;
+          if (!norm.hasDateFilter) {
+            ex.revenue += st.revenue;
+            ex.quantity += st.quantity;
+            ex.orders += st.orders;
+            ex.discount += st.discount;
+            ex.voidAmount += st.voidAmount;
+            ex.lineCount += st.lineCount;
+          }
         } else {
-          storeMap.set(st.storeKey, { ...st });
+          storeMap.set(st.storeKey, norm.hasDateFilter ? {
+            ...st,
+            revenue: 0,
+            quantity: 0,
+            orders: 0,
+            discount: 0,
+            voidAmount: 0,
+            voidCount: 0,
+            lineCount: 0,
+          } : { ...st });
         }
       }
       for (const [pid, meta] of slice.products.entries()) {
@@ -1479,43 +1833,38 @@ class AnalyticsStore {
       }
     }
 
-    // Determine effective storeKey label
-    const targetStoreMeta = isSingleStore ? storeMap.get(filter.store!) : undefined;
+    const targetStoreMeta = isSingleStore ? storeMap.get(norm.store!) : undefined;
     const selectedStoreKey = targetStoreMeta ? targetStoreMeta.storeKey : 'ALL';
     const selectedStoreName = targetStoreMeta
       ? `${targetStoreMeta.storeName} (${targetStoreMeta.storeCode})`
-      : filter.region && filter.region !== 'ALL'
-        ? `All Stores in ${filter.region}`
+      : norm.region
+        ? `All Stores in ${norm.region}`
         : 'All Loaded Stores';
     const selectedRegion = targetStoreMeta
       ? targetStoreMeta.region
-      : filter.region && filter.region !== 'ALL'
-        ? filter.region
+      : norm.region
+        ? norm.region
         : 'ALL';
 
-    // Collect daily trading dates, weekday seasonality, hourly peaks, and scoped product-store stats
-    interface MergedPS {
-      storeKey: string;
-      storeName: string;
-      storeCode: string;
-      region: string;
-      productId: string;
-      revenue: number;
-      qty: number;
-      orders: number;
-      discount: number;
-      voidAmt: number;
-      dayMask: number;
-      bucketRev: [number, number, number, number, number];
-    }
-
-    const mergedPS = new Map<string, MergedPS>();
     const globalDates = new Set<string>();
-    const networkProductRevPerStore = new Map<string, { rev: number; stores: Set<string> }>();
 
+    // Pass 1: collect trading dates & weekday/hour timing patterns within [startDate, endDate]
     for (const slice of this.slices.values()) {
       for (const d of slice.dailyStoreStats.values()) {
-        if (!matchesScope(d.region, d.storeKey, filter)) continue;
+        if (!matchesDate(d.date, norm.startDate, norm.endDate)) continue;
+        if (norm.hasDateFilter) {
+          const st = storeMap.get(d.storeKey);
+          if (st) {
+            st.revenue += d.revenue;
+            st.quantity += d.qty;
+            st.orders += d.orders;
+            st.discount += d.discount;
+            st.voidAmount += d.voidAmount;
+            st.voidCount += d.voidCount;
+            st.lineCount += d.lineCount;
+          }
+        }
+        if (!matchesScope(d.region, d.storeKey, norm)) continue;
         globalDates.add(d.date);
         let sDates = storeDates.get(d.storeKey);
         if (!sDates) {
@@ -1536,50 +1885,10 @@ class AnalyticsStore {
       }
 
       for (const t of slice.timingStats.values()) {
-        if (!matchesScope(t.region, t.storeKey, filter)) continue;
+        if (!matchesDate(t.date, norm.startDate, norm.endDate)) continue;
+        if (!matchesScope(t.region, t.storeKey, norm)) continue;
         weekdayRev[t.weekdayIndex] += t.revenue;
         hourRev[t.hour] += t.revenue;
-      }
-
-      for (const ps of slice.productStoreStats.values()) {
-        let net = networkProductRevPerStore.get(ps.productId);
-        if (!net) {
-          net = { rev: 0, stores: new Set() };
-          networkProductRevPerStore.set(ps.productId, net);
-        }
-        net.rev += ps.revenue;
-        net.stores.add(ps.storeKey);
-
-        if (!matchesScope(ps.region, ps.storeKey, filter)) continue;
-        const key = isSingleStore ? `${ps.storeKey}\x1f${ps.productId}` : `ALL\x1f${ps.productId}`;
-        const stInfo = storeMap.get(ps.storeKey);
-        let acc = mergedPS.get(key);
-        if (!acc) {
-          acc = {
-            storeKey: isSingleStore ? ps.storeKey : 'ALL',
-            storeName: isSingleStore ? stInfo?.storeName || ps.storeKey : selectedStoreName,
-            storeCode: isSingleStore ? stInfo?.storeCode || '' : 'ALL',
-            region: isSingleStore ? ps.region : selectedRegion,
-            productId: ps.productId,
-            revenue: 0,
-            qty: 0,
-            orders: 0,
-            discount: 0,
-            voidAmt: 0,
-            dayMask: 0,
-            bucketRev: [0, 0, 0, 0, 0],
-          };
-          mergedPS.set(key, acc);
-        }
-        acc.revenue += ps.revenue;
-        acc.qty += ps.qty;
-        acc.orders += ps.orderCount;
-        acc.discount += ps.discount;
-        acc.voidAmt += ps.voidAmt;
-        acc.dayMask |= ps.dayMask;
-        for (let b = 0; b < 5; b++) {
-          acc.bucketRev[b] += ps.bucketRev[b];
-        }
       }
     }
 
@@ -1587,6 +1896,104 @@ class AnalyticsStore {
     const observedDays = Math.max(1, sortedDates.length);
     const minDate = sortedDates[0] || '';
     const maxDate = sortedDates[sortedDates.length - 1] || new Date().toISOString().slice(0, 10);
+    const minEpoch = minDate ? isoToEpochDay(minDate) : 0;
+    const maxEpoch = sortedDates.length > 0 ? isoToEpochDay(sortedDates[sortedDates.length - 1]) : 0;
+    const spanDays = Math.max(1, maxEpoch - minEpoch + 1);
+    const globalDateToIdx = new Map<string, number>();
+    sortedDates.forEach((dt, idx) => globalDateToIdx.set(dt, idx));
+
+    interface MergedPS {
+      storeKey: string;
+      storeName: string;
+      storeCode: string;
+      region: string;
+      productId: string;
+      revenue: number;
+      qty: number;
+      orders: number;
+      discount: number;
+      voidAmt: number;
+      dateWords: number[];
+      bucketRev: [number, number, number, number, number];
+    }
+
+    const mergedPS = new Map<string, MergedPS>();
+    const networkProductRevPerStore = new Map<string, { rev: number; stores: Set<string> }>();
+
+    // Pass 2: aggregate date-filtered dailyPS with exact chronological buckets and active selling days
+    for (const slice of this.slices.values()) {
+      const dps = slice.dailyPS;
+      const { dateAllowed, storeAllowed } = buildDpsMasks(dps, norm);
+      const bucketIdxByDIdx = new Int8Array(dps.dateDict.length);
+      const globalIdxByDIdx = new Int32Array(dps.dateDict.length);
+      for (let di = 0; di < dps.dateDict.length; di++) {
+        const iso = dps.dateDict[di];
+        if (!dateAllowed[di]) {
+          bucketIdxByDIdx[di] = -1;
+          globalIdxByDIdx[di] = -1;
+        } else {
+          const dayOffset = Math.max(0, isoToEpochDay(iso) - minEpoch);
+          bucketIdxByDIdx[di] = Math.min(4, Math.floor((dayOffset * 5) / spanDays));
+          globalIdxByDIdx[di] = globalDateToIdx.get(iso) ?? -1;
+        }
+      }
+
+      for (let i = 0; i < dps.length; i++) {
+        const dIdx = dps.dateIdx[i];
+        if (dIdx < 0) {
+          if (norm.hasDateFilter) continue;
+        } else if (!dateAllowed[dIdx]) {
+          continue;
+        }
+
+        const sIdx = dps.storeIdx[i];
+        const storeKey = dps.storeDict[sIdx];
+        const regName = dps.regionDict[sIdx];
+        const productId = dps.productDict[dps.prodIdx[i]];
+        const rev = dps.revenue[i];
+
+        let net = networkProductRevPerStore.get(productId);
+        if (!net) {
+          net = { rev: 0, stores: new Set() };
+          networkProductRevPerStore.set(productId, net);
+        }
+        net.rev += rev;
+        net.stores.add(storeKey);
+
+        if (!storeAllowed[sIdx]) continue;
+        const key = isSingleStore ? `${storeKey}\x1f${productId}` : `ALL\x1f${productId}`;
+        const stInfo = storeMap.get(storeKey);
+        let acc = mergedPS.get(key);
+        if (!acc) {
+          acc = {
+            storeKey: isSingleStore ? storeKey : 'ALL',
+            storeName: isSingleStore ? stInfo?.storeName || storeKey : selectedStoreName,
+            storeCode: isSingleStore ? stInfo?.storeCode || '' : 'ALL',
+            region: isSingleStore ? regName : selectedRegion,
+            productId,
+            revenue: 0,
+            qty: 0,
+            orders: 0,
+            discount: 0,
+            voidAmt: 0,
+            dateWords: [],
+            bucketRev: [0, 0, 0, 0, 0],
+          };
+          mergedPS.set(key, acc);
+        }
+        acc.revenue += rev;
+        acc.qty += dps.qty[i];
+        acc.orders += dps.orders[i];
+        acc.discount += dps.discount[i];
+        acc.voidAmt += dps.voidAmt[i];
+        if (dIdx >= 0) {
+          const gIdx = globalIdxByDIdx[dIdx];
+          if (gIdx >= 0) markDateBit(acc.dateWords, gIdx);
+          const b = bucketIdxByDIdx[dIdx];
+          if (b >= 0) acc.bucketRev[b] += rev;
+        }
+      }
+    }
 
     // Normalized weekday seasonality multipliers (mean = 1.0, bounded [0.72, 1.35])
     const avgDailyByWd = weekdayRev.map((rev, i) => rev / Math.max(1, weekdayDateSets[i].size));
@@ -1635,7 +2042,7 @@ class AnalyticsStore {
     >();
     for (const rec of mergedPS.values()) {
       const meta = prodMeta.get(rec.productId);
-      const activeSellingDays = Math.max(1, popcount32(rec.dayMask));
+      const activeSellingDays = Math.max(1, countMaskBits(rec.dateWords));
       const dailyBaseRev = rec.revenue / observedDays;
       const dailyBaseQty = rec.qty / observedDays;
       const dailyBaseOrders = rec.orders / observedDays;
@@ -1805,35 +2212,33 @@ class AnalyticsStore {
       const band6mPct = Math.min(0.35, band50Pct * 1.45);
 
       const prodDailyRaw = new Map<string, { rev: number; qty: number }>();
-      let prodRegionTotalRev = 0;
       for (const slice of this.slices.values()) {
-        const pMap = slice.productDailyStats.get(selectedProduct.productId);
-        if (!pMap) continue;
-        for (const [key, val] of pMap.entries()) {
-          const sep = key.indexOf('\x1f');
-          const reg = key.slice(0, sep);
-          const dt = key.slice(sep + 1);
-          if (selectedRegion !== 'ALL' && reg !== selectedRegion) continue;
-          prodRegionTotalRev += val.revenue;
+        const dps = slice.dailyPS;
+        const targetProdIdx = dps.productDict.indexOf(selectedProduct.productId);
+        if (targetProdIdx < 0) continue;
+        const { dateAllowed, storeAllowed } = buildDpsMasks(dps, norm);
+        for (let i = 0; i < dps.length; i++) {
+          if (dps.prodIdx[i] !== targetProdIdx) continue;
+          const dIdx = dps.dateIdx[i];
+          if (dIdx < 0 || !dateAllowed[dIdx]) continue;
+          if (!storeAllowed[dps.storeIdx[i]]) continue;
+          const dt = dps.dateDict[dIdx];
           const ex = prodDailyRaw.get(dt);
           if (ex) {
-            ex.rev += val.revenue;
-            ex.qty += val.qty;
+            ex.rev += dps.revenue[i];
+            ex.qty += dps.qty[i];
           } else {
-            prodDailyRaw.set(dt, { rev: val.revenue, qty: val.qty });
+            prodDailyRaw.set(dt, { rev: dps.revenue[i], qty: dps.qty[i] });
           }
         }
       }
-
-      const scaleToScope =
-        prodRegionTotalRev > 0 ? selectedProduct.observedRevenue / prodRegionTotalRev : 1;
 
       const histDates = sortedDates.slice(-21);
       for (const dt of histDates) {
         const dObj = addDaysUtc(dt, 0);
         const raw = prodDailyRaw.get(dt);
-        const hRev = raw ? raw.rev * scaleToScope : 0;
-        const hQty = raw ? raw.qty * scaleToScope : 0;
+        const hRev = raw ? raw.rev : 0;
+        const hQty = raw ? raw.qty : 0;
         const point = {
           date: dt,
           label: formatShortUtc(dObj),
@@ -2065,17 +2470,16 @@ class AnalyticsStore {
     mode: 'store' | 'product';
     region?: string;
     store?: string;
+    startDate?: string;
+    endDate?: string;
     productId?: string;
   }): RecommendationResponse {
-    const popcount32 = (mask: number): number => {
-      let n = mask >>> 0;
-      let c = 0;
-      while (n) {
-        n &= n - 1;
-        c += 1;
-      }
-      return c;
-    };
+    const norm = normalizeScopeFilter({
+      region: params.region,
+      store: params.store,
+      startDate: params.startDate,
+      endDate: params.endDate,
+    });
 
     const computeMomentum = (buckets: [number, number, number, number, number]): number => {
       const pts: Array<{ x: number; y: number }> = [];
@@ -2102,6 +2506,65 @@ class AnalyticsStore {
     const storeDatesMap = new Map<string, Set<string>>();
     const allDates = new Set<string>();
 
+    for (const slice of this.slices.values()) {
+      for (const st of slice.stores.values()) {
+        const ex = storeMap.get(st.storeKey);
+        if (ex) {
+          if (!norm.hasDateFilter) {
+            ex.revenue += st.revenue;
+            ex.quantity += st.quantity;
+            ex.orders += st.orders;
+            ex.discount += st.discount;
+            ex.voidAmount += st.voidAmount;
+            ex.lineCount += st.lineCount;
+          }
+        } else {
+          storeMap.set(st.storeKey, norm.hasDateFilter ? {
+            ...st,
+            revenue: 0,
+            quantity: 0,
+            orders: 0,
+            discount: 0,
+            voidAmount: 0,
+            voidCount: 0,
+            lineCount: 0,
+          } : { ...st });
+        }
+      }
+      for (const [pid, meta] of slice.products.entries()) {
+        if (!prodMeta.has(pid)) prodMeta.set(pid, meta);
+      }
+      for (const d of slice.dailyStoreStats.values()) {
+        if (!matchesDate(d.date, norm.startDate, norm.endDate)) continue;
+        allDates.add(d.date);
+        let set = storeDatesMap.get(d.storeKey);
+        if (!set) {
+          set = new Set();
+          storeDatesMap.set(d.storeKey, set);
+        }
+        set.add(d.date);
+        if (norm.hasDateFilter) {
+          const st = storeMap.get(d.storeKey);
+          if (st) {
+            st.revenue += d.revenue;
+            st.quantity += d.qty;
+            st.orders += d.orders;
+            st.discount += d.discount;
+            st.voidAmount += d.voidAmount;
+            st.voidCount += d.voidCount;
+            st.lineCount += d.lineCount;
+          }
+        }
+      }
+    }
+
+    const sortedAllDates = Array.from(allDates).sort();
+    const minEpoch = sortedAllDates.length > 0 ? isoToEpochDay(sortedAllDates[0]) : 0;
+    const maxEpoch = sortedAllDates.length > 0 ? isoToEpochDay(sortedAllDates[sortedAllDates.length - 1]) : 0;
+    const spanDays = Math.max(1, maxEpoch - minEpoch + 1);
+    const globalDateToIdx = new Map<string, number>();
+    sortedAllDates.forEach((dt, idx) => globalDateToIdx.set(dt, idx));
+
     interface PSFact {
       storeKey: string;
       region: string;
@@ -2111,62 +2574,70 @@ class AnalyticsStore {
       orders: number;
       discount: number;
       voidAmt: number;
-      dayMask: number;
+      dateWords: number[];
       bucketRev: [number, number, number, number, number];
     }
     const psFacts = new Map<string, PSFact>();
 
     for (const slice of this.slices.values()) {
-      for (const st of slice.stores.values()) {
-        const ex = storeMap.get(st.storeKey);
-        if (ex) {
-          ex.revenue += st.revenue;
-          ex.quantity += st.quantity;
-          ex.orders += st.orders;
-          ex.discount += st.discount;
-          ex.voidAmount += st.voidAmount;
-          ex.lineCount += st.lineCount;
+      const dps = slice.dailyPS;
+      const dateAllowed = new Uint8Array(dps.dateDict.length);
+      const bucketIdxByDIdx = new Int8Array(dps.dateDict.length);
+      const globalIdxByDIdx = new Int32Array(dps.dateDict.length);
+      for (let di = 0; di < dps.dateDict.length; di++) {
+        const iso = dps.dateDict[di];
+        const ok = matchesDate(iso, norm.startDate, norm.endDate);
+        dateAllowed[di] = ok ? 1 : 0;
+        if (!ok) {
+          bucketIdxByDIdx[di] = -1;
+          globalIdxByDIdx[di] = -1;
         } else {
-          storeMap.set(st.storeKey, { ...st });
+          const dayOffset = Math.max(0, isoToEpochDay(iso) - minEpoch);
+          bucketIdxByDIdx[di] = Math.min(4, Math.floor((dayOffset * 5) / spanDays));
+          globalIdxByDIdx[di] = globalDateToIdx.get(iso) ?? -1;
         }
       }
-      for (const [pid, meta] of slice.products.entries()) {
-        if (!prodMeta.has(pid)) prodMeta.set(pid, meta);
-      }
-      for (const d of slice.dailyStoreStats.values()) {
-        allDates.add(d.date);
-        let set = storeDatesMap.get(d.storeKey);
-        if (!set) {
-          set = new Set();
-          storeDatesMap.set(d.storeKey, set);
+
+      for (let i = 0; i < dps.length; i++) {
+        const dIdx = dps.dateIdx[i];
+        if (dIdx < 0) {
+          if (norm.hasDateFilter) continue;
+        } else if (!dateAllowed[dIdx]) {
+          continue;
         }
-        set.add(d.date);
-      }
-      for (const ps of slice.productStoreStats.values()) {
-        const k = `${ps.storeKey}\x1f${ps.productId}`;
+        const sIdx = dps.storeIdx[i];
+        const storeKey = dps.storeDict[sIdx];
+        const regName = dps.regionDict[sIdx];
+        const productId = dps.productDict[dps.prodIdx[i]];
+        const k = `${storeKey}\x1f${productId}`;
         let f = psFacts.get(k);
         if (!f) {
           f = {
-            storeKey: ps.storeKey,
-            region: ps.region,
-            productId: ps.productId,
+            storeKey,
+            region: regName,
+            productId,
             qty: 0,
             revenue: 0,
             orders: 0,
             discount: 0,
             voidAmt: 0,
-            dayMask: 0,
+            dateWords: [],
             bucketRev: [0, 0, 0, 0, 0],
           };
           psFacts.set(k, f);
         }
-        f.qty += ps.qty;
-        f.revenue += ps.revenue;
-        f.orders += ps.orderCount;
-        f.discount += ps.discount;
-        f.voidAmt += ps.voidAmt;
-        f.dayMask |= ps.dayMask;
-        for (let b = 0; b < 5; b++) f.bucketRev[b] += ps.bucketRev[b];
+        const rev = dps.revenue[i];
+        f.qty += dps.qty[i];
+        f.revenue += rev;
+        f.orders += dps.orders[i];
+        f.discount += dps.discount[i];
+        f.voidAmt += dps.voidAmt[i];
+        if (dIdx >= 0) {
+          const gIdx = globalIdxByDIdx[dIdx];
+          if (gIdx >= 0) markDateBit(f.dateWords, gIdx);
+          const b = bucketIdxByDIdx[dIdx];
+          if (b >= 0) f.bucketRev[b] += rev;
+        }
       }
     }
 
@@ -2175,11 +2646,11 @@ class AnalyticsStore {
     // ---------------------------------------------------------------------
     if (params.mode === 'store') {
       const candidateStores = Array.from(storeMap.values())
-        .filter((s) => !params.region || params.region === 'ALL' || s.region === params.region)
+        .filter((s) => !norm.region || s.region === norm.region)
         .sort((a, b) => b.revenue - a.revenue);
 
       const targetStore =
-        (params.store && params.store !== 'ALL' ? storeMap.get(params.store) : undefined) ||
+        (norm.store ? storeMap.get(norm.store) : undefined) ||
         candidateStores[0];
 
       if (!targetStore) {
@@ -2221,7 +2692,7 @@ class AnalyticsStore {
         const meta = prodMeta.get(f.productId);
         const revSharePct = targetStore.revenue > 0 ? (f.revenue / targetStore.revenue) * 100 : 0;
         const orderReachPct = targetStore.orders > 0 ? (f.orders / targetStore.orders) * 100 : 0;
-        const activeDays = Math.max(1, popcount32(f.dayMask));
+        const activeDays = Math.max(1, countMaskBits(f.dateWords));
         const consistencyRatio = Math.min(1, activeDays / observedDays);
         const momentumPct = computeMomentum(f.bucketRev);
         const grossBeforeDisc = f.revenue + f.discount;
@@ -2697,6 +3168,7 @@ class AnalyticsStore {
   }
 
   getBasketAnalysis(filter: ScopeFilter = {}, minCoOccurrences = 2): BasketAnalysisResponse {
+    const norm = normalizeScopeFilter(filter);
     const productMetaLookup = new Map<string, { name: string; category: string }>();
     const prodOrderFreq = new Map<string, number>();
     const pairStats = new Map<string, { a: string; b: string; count: number; revenue: number }>();
@@ -2725,9 +3197,19 @@ class AnalyticsStore {
         }
       }
 
+      const basketDateAllowed = new Uint8Array(slice.basketDateDict.length);
+      for (let i = 0; i < slice.basketDateDict.length; i++) {
+        basketDateAllowed[i] = matchesDate(slice.basketDateDict[i], norm.startDate, norm.endDate) ? 1 : 0;
+      }
+
       for (const order of slice.basketOrders) {
+        if (order.dateIdx < 0) {
+          if (norm.hasDateFilter) continue;
+        } else if (!basketDateAllowed[order.dateIdx]) {
+          continue;
+        }
         const stMeta = slice.basketStoreDict[order.storeIdx];
-        if (!stMeta || !matchesScope(stMeta.region, stMeta.storeKey, filter)) continue;
+        if (!stMeta || !matchesScope(stMeta.region, stMeta.storeKey, norm)) continue;
         totalOrdersAnalyzed += 1;
         totalOrderRevenue += order.revenue;
         const n = order.itemIndices.length;
@@ -2762,7 +3244,8 @@ class AnalyticsStore {
       }
 
       for (const b of slice.bundleStats.values()) {
-        if (!matchesScope(b.region, b.storeKey, filter)) continue;
+        if (!matchesDate(b.date, norm.startDate, norm.endDate)) continue;
+        if (!matchesScope(b.region, b.storeKey, norm)) continue;
         let entry = bundleMap.get(b.bundleName);
         if (!entry) {
           entry = {
@@ -2849,6 +3332,7 @@ class AnalyticsStore {
   }
 
   getTimingAnalysis(filter: ScopeFilter = {}): TimingAnalysisResponse {
+    const norm = normalizeScopeFilter(filter);
     const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     const dateMap = new Map<string, { revenue: number; quantity: number; orders: number }>();
     const weekdayDateCounts = new Map<number, Set<string>>();
@@ -2866,7 +3350,8 @@ class AnalyticsStore {
 
     for (const slice of this.slices.values()) {
       for (const d of slice.dailyStoreStats.values()) {
-        if (!matchesScope(d.region, d.storeKey, filter)) continue;
+        if (!matchesDate(d.date, norm.startDate, norm.endDate)) continue;
+        if (!matchesScope(d.region, d.storeKey, norm)) continue;
         const ex = dateMap.get(d.date);
         if (ex) {
           ex.revenue += d.revenue;
@@ -2880,7 +3365,8 @@ class AnalyticsStore {
       }
 
       for (const t of slice.timingStats.values()) {
-        if (!matchesScope(t.region, t.storeKey, filter)) continue;
+        if (!matchesDate(t.date, norm.startDate, norm.endDate)) continue;
+        if (!matchesScope(t.region, t.storeKey, norm)) continue;
         const wd = weekdayMap.get(t.weekdayIndex);
         if (wd) {
           wd.revenue += t.revenue;
@@ -2993,6 +3479,8 @@ class AnalyticsStore {
   getDataChecks(params: {
     region?: string;
     store?: string;
+    startDate?: string;
+    endDate?: string;
     category?: string;
     subCategory?: string;
     issueCode?: string;
@@ -3001,7 +3489,12 @@ class AnalyticsStore {
   }): DataChecksResponse {
     const discountThresholdPct = Math.min(Math.max(params.discountThresholdPct ?? 25, 1), 95);
     const flagScientificBarcodes = params.flagScientificBarcodes ?? true;
-    const filter: ScopeFilter = { region: params.region, store: params.store };
+    const norm = normalizeScopeFilter({
+      region: params.region,
+      store: params.store,
+      startDate: params.startDate,
+      endDate: params.endDate,
+    });
     const catFilter = params.category && params.category !== 'ALL' ? params.category : null;
     const subCatFilter =
       params.subCategory && params.subCategory !== 'ALL' ? params.subCategory : null;
@@ -3029,33 +3522,64 @@ class AnalyticsStore {
       }
     >();
 
-    const isGlobalScope =
-      (!filter.region || filter.region === 'ALL') && (!filter.store || filter.store === 'ALL');
+    const isGlobalScope = !norm.region && !norm.store;
     const hasCatFilter = Boolean(catFilter || subCatFilter);
 
     for (const slice of this.slices.values()) {
-      for (const st of slice.stores.values()) {
-        if (matchesScope(st.region, st.storeKey, filter)) {
-          totalRowsAudited += st.lineCount;
+      if (!norm.hasDateFilter) {
+        for (const st of slice.stores.values()) {
+          if (matchesScope(st.region, st.storeKey, norm)) {
+            totalRowsAudited += st.lineCount;
+          }
         }
-      }
-
-      if (!isGlobalScope) {
-        for (const ps of slice.productStoreStats.values()) {
-          if (matchesScope(ps.region, ps.storeKey, filter)) {
-            scopedProductIds.add(ps.productId);
+      } else {
+        for (const d of slice.dailyStoreStats.values()) {
+          if (!matchesDate(d.date, norm.startDate, norm.endDate)) continue;
+          if (matchesScope(d.region, d.storeKey, norm)) {
+            totalRowsAudited += d.lineCount;
           }
         }
       }
 
+      if (!isGlobalScope || norm.hasDateFilter) {
+        const dps = slice.dailyPS;
+        const { dateAllowed, storeAllowed } = buildDpsMasks(dps, norm);
+        for (let i = 0; i < dps.length; i++) {
+          const dIdx = dps.dateIdx[i];
+          if (dIdx < 0) {
+            if (norm.hasDateFilter) continue;
+          } else if (!dateAllowed[dIdx]) {
+            continue;
+          }
+          if (!storeAllowed[dps.storeIdx[i]]) continue;
+          scopedProductIds.add(dps.productDict[dps.prodIdx[i]]);
+        }
+      }
+
       if (isGlobalScope && !hasCatFilter) {
-        for (const [code, bucket] of slice.dataIssues.counts.entries()) {
-          if (code === 'SCIENTIFIC_BARCODE' && !flagScientificBarcodes) continue;
-          if (code === 'EXCESSIVE_DISCOUNT') continue;
-          const ex = counts.get(code) || { count: 0, affectedRevenue: 0 };
-          ex.count += bucket.count;
-          ex.affectedRevenue += bucket.affectedRevenue;
-          counts.set(code, ex);
+        if (!norm.hasDateFilter) {
+          for (const [code, bucket] of slice.dataIssues.counts.entries()) {
+            if (code === 'SCIENTIFIC_BARCODE' && !flagScientificBarcodes) continue;
+            if (code === 'EXCESSIVE_DISCOUNT') continue;
+            const ex = counts.get(code) || { count: 0, affectedRevenue: 0 };
+            ex.count += bucket.count;
+            ex.affectedRevenue += bucket.affectedRevenue;
+            counts.set(code, ex);
+          }
+        } else {
+          for (const [dateKey, bucketMap] of slice.dataIssues.countsByDate.entries()) {
+            if (dateKey === '__NO_DATE__' || !matchesDate(dateKey, norm.startDate, norm.endDate)) {
+              continue;
+            }
+            for (const [code, bucket] of bucketMap.entries()) {
+              if (code === 'SCIENTIFIC_BARCODE' && !flagScientificBarcodes) continue;
+              if (code === 'EXCESSIVE_DISCOUNT') continue;
+              const ex = counts.get(code) || { count: 0, affectedRevenue: 0 };
+              ex.count += bucket.count;
+              ex.affectedRevenue += bucket.affectedRevenue;
+              counts.set(code, ex);
+            }
+          }
         }
       }
 
@@ -3064,9 +3588,16 @@ class AnalyticsStore {
       for (const s of slice.dataIssues.samples) {
         if (s.issueCode === 'SCIENTIFIC_BARCODE' && !flagScientificBarcodes) continue;
         if (s.issueCode === 'EXCESSIVE_DISCOUNT') continue;
-        if (filter.region && filter.region !== 'ALL' && s.region !== filter.region) continue;
-        if (filter.store && filter.store !== 'ALL' && !filter.store.endsWith(`||${s.storeName}`))
+        if (norm.hasDateFilter && !matchesDate(s.orderDate || '', norm.startDate, norm.endDate))
           continue;
+        if (norm.region && s.region !== norm.region) continue;
+        if (
+          norm.store &&
+          !(s.storeKey && s.storeKey === norm.store) &&
+          !norm.store.endsWith(`||${s.storeName}`)
+        ) {
+          continue;
+        }
         if (catFilter && (s.category || 'Uncategorized') !== catFilter) continue;
         if (subCatFilter && (s.subCategory || 'Uncategorized') !== subCatFilter) continue;
 
@@ -3085,12 +3616,17 @@ class AnalyticsStore {
 
       for (const hd of slice.dataIssues.highDiscountRows) {
         if (hd.discountPct < discountThresholdPct) continue;
-        if (filter.region && filter.region !== 'ALL' && hd.sample.region !== filter.region)
-          continue;
         if (
-          filter.store &&
-          filter.store !== 'ALL' &&
-          !filter.store.endsWith(`||${hd.sample.storeName}`)
+          norm.hasDateFilter &&
+          !matchesDate(hd.sample.orderDate || '', norm.startDate, norm.endDate)
+        ) {
+          continue;
+        }
+        if (norm.region && hd.sample.region !== norm.region) continue;
+        if (
+          norm.store &&
+          !(hd.sample.storeKey && hd.sample.storeKey === norm.store) &&
+          !norm.store.endsWith(`||${hd.sample.storeName}`)
         ) {
           continue;
         }
@@ -3110,7 +3646,7 @@ class AnalyticsStore {
       }
 
       for (const [pid, meta] of slice.products.entries()) {
-        if (!isGlobalScope && !scopedProductIds.has(pid)) continue;
+        if ((!isGlobalScope || norm.hasDateFilter) && !scopedProductIds.has(pid)) continue;
         if (catFilter && (meta.category || 'Uncategorized') !== catFilter) continue;
         if (subCatFilter && (meta.subCategory || 'Uncategorized') !== subCatFilter) continue;
 
@@ -3250,23 +3786,20 @@ class AnalyticsStore {
   getCoverDaysRequirement(params: {
     region?: string;
     store?: string;
+    startDate?: string;
+    endDate?: string;
     productId?: string;
     coverDays?: number;
     limit?: number;
   }): CoverDaysRequirementResponse {
     const coverDays = Math.round(Math.min(365, Math.max(1, params.coverDays ?? 30)));
-    const filter: ScopeFilter = { region: params.region, store: params.store };
+    const norm = normalizeScopeFilter({
+      region: params.region,
+      store: params.store,
+      startDate: params.startDate,
+      endDate: params.endDate,
+    });
     const limit = Math.min(1000, Math.max(10, params.limit ?? 300));
-
-    const popcount32 = (n: number): number => {
-      let x = n >>> 0;
-      let c = 0;
-      while (x) {
-        x &= x - 1;
-        c += 1;
-      }
-      return c;
-    };
 
     const computeBucketMomentumPct = (buckets: [number, number, number, number, number]): number => {
       const nonZero = buckets.filter((v) => v > 0);
@@ -3295,21 +3828,40 @@ class AnalyticsStore {
       }
     }
 
-    const isSingleStore = Boolean(filter.store && filter.store !== 'ALL');
-    const targetStoreMeta = isSingleStore ? storeMap.get(filter.store!) : undefined;
+    const isSingleStore = Boolean(norm.store);
+    const targetStoreMeta = isSingleStore ? storeMap.get(norm.store!) : undefined;
     const selectedStoreKey = isSingleStore && targetStoreMeta ? targetStoreMeta.storeKey : 'ALL';
     const selectedStoreName =
       isSingleStore && targetStoreMeta
         ? `${targetStoreMeta.storeName}${targetStoreMeta.storeCode ? ` (${targetStoreMeta.storeCode})` : ''}`
-        : filter.region && filter.region !== 'ALL'
-          ? `All ${filter.region} Stores`
+        : norm.region
+          ? `All ${norm.region} Stores`
           : 'All Stores (Network)';
     const selectedRegion =
       isSingleStore && targetStoreMeta
         ? targetStoreMeta.region
-        : filter.region && filter.region !== 'ALL'
-          ? filter.region
+        : norm.region
+          ? norm.region
           : 'ALL';
+
+    const scopedDates = new Set<string>();
+    for (const slice of this.slices.values()) {
+      for (const d of slice.dailyStoreStats.values()) {
+        if (!matchesDate(d.date, norm.startDate, norm.endDate)) continue;
+        if (!matchesScope(d.region, d.storeKey, norm)) continue;
+        scopedDates.add(d.date);
+      }
+    }
+
+    const sortedDates = Array.from(scopedDates).sort();
+    const observedDays = Math.max(1, sortedDates.length);
+    const minDate = sortedDates[0] || '';
+    const maxDate = sortedDates[sortedDates.length - 1] || '';
+    const minEpoch = minDate ? isoToEpochDay(minDate) : 0;
+    const maxEpoch = maxDate ? isoToEpochDay(maxDate) : 0;
+    const spanDays = Math.max(1, maxEpoch - minEpoch + 1);
+    const globalDateToIdx = new Map<string, number>();
+    sortedDates.forEach((dt, idx) => globalDateToIdx.set(dt, idx));
 
     interface MergedPS {
       storeKey: string;
@@ -3320,53 +3872,71 @@ class AnalyticsStore {
       revenue: number;
       qty: number;
       orders: number;
-      dayMask: number;
+      dateWords: number[];
       bucketRev: [number, number, number, number, number];
     }
 
     const mergedPS = new Map<string, MergedPS>();
-    const scopedDates = new Set<string>();
 
     for (const slice of this.slices.values()) {
-      for (const d of slice.dailyStoreStats.values()) {
-        if (!matchesScope(d.region, d.storeKey, filter)) continue;
-        scopedDates.add(d.date);
+      const dps = slice.dailyPS;
+      const { dateAllowed, storeAllowed } = buildDpsMasks(dps, norm);
+      const bucketIdxByDIdx = new Int8Array(dps.dateDict.length);
+      const globalIdxByDIdx = new Int32Array(dps.dateDict.length);
+      for (let di = 0; di < dps.dateDict.length; di++) {
+        const iso = dps.dateDict[di];
+        if (!dateAllowed[di]) {
+          bucketIdxByDIdx[di] = -1;
+          globalIdxByDIdx[di] = -1;
+        } else {
+          const dayOffset = Math.max(0, isoToEpochDay(iso) - minEpoch);
+          bucketIdxByDIdx[di] = Math.min(4, Math.floor((dayOffset * 5) / spanDays));
+          globalIdxByDIdx[di] = globalDateToIdx.get(iso) ?? -1;
+        }
       }
 
-      for (const ps of slice.productStoreStats.values()) {
-        if (!matchesScope(ps.region, ps.storeKey, filter)) continue;
-        const key = isSingleStore ? `${ps.storeKey}\x1f${ps.productId}` : `ALL\x1f${ps.productId}`;
-        const stInfo = storeMap.get(ps.storeKey);
+      for (let i = 0; i < dps.length; i++) {
+        const dIdx = dps.dateIdx[i];
+        if (dIdx < 0) {
+          if (norm.hasDateFilter) continue;
+        } else if (!dateAllowed[dIdx]) {
+          continue;
+        }
+        const sIdx = dps.storeIdx[i];
+        if (!storeAllowed[sIdx]) continue;
+        const storeKey = dps.storeDict[sIdx];
+        const regName = dps.regionDict[sIdx];
+        const productId = dps.productDict[dps.prodIdx[i]];
+        const key = isSingleStore ? `${storeKey}\x1f${productId}` : `ALL\x1f${productId}`;
+        const stInfo = storeMap.get(storeKey);
         let acc = mergedPS.get(key);
         if (!acc) {
           acc = {
-            storeKey: isSingleStore ? ps.storeKey : 'ALL',
-            storeName: isSingleStore ? stInfo?.storeName || ps.storeKey : selectedStoreName,
+            storeKey: isSingleStore ? storeKey : 'ALL',
+            storeName: isSingleStore ? stInfo?.storeName || storeKey : selectedStoreName,
             storeCode: isSingleStore ? stInfo?.storeCode || '' : 'ALL',
-            region: isSingleStore ? ps.region : selectedRegion,
-            productId: ps.productId,
+            region: isSingleStore ? regName : selectedRegion,
+            productId,
             revenue: 0,
             qty: 0,
             orders: 0,
-            dayMask: 0,
+            dateWords: [],
             bucketRev: [0, 0, 0, 0, 0],
           };
           mergedPS.set(key, acc);
         }
-        acc.revenue += ps.revenue;
-        acc.qty += ps.qty;
-        acc.orders += ps.orderCount;
-        acc.dayMask |= ps.dayMask;
-        for (let b = 0; b < 5; b++) {
-          acc.bucketRev[b] += ps.bucketRev[b];
+        const rev = dps.revenue[i];
+        acc.revenue += rev;
+        acc.qty += dps.qty[i];
+        acc.orders += dps.orders[i];
+        if (dIdx >= 0) {
+          const gIdx = globalIdxByDIdx[dIdx];
+          if (gIdx >= 0) markDateBit(acc.dateWords, gIdx);
+          const b = bucketIdxByDIdx[dIdx];
+          if (b >= 0) acc.bucketRev[b] += rev;
         }
       }
     }
-
-    const sortedDates = Array.from(scopedDates).sort();
-    const observedDays = Math.max(1, sortedDates.length);
-    const minDate = sortedDates[0] || '';
-    const maxDate = sortedDates[sortedDates.length - 1] || '';
 
     const isWeightOrVolumeUnit = (unit: string): boolean => {
       const u = unit.toLowerCase();
@@ -3403,7 +3973,7 @@ class AnalyticsStore {
       const meta = prodMeta.get(rec.productId);
       const unit = meta?.unit || 'Unit';
       const productName = meta?.name || rec.productId;
-      const activeSellingDays = Math.max(1, Math.min(observedDays, popcount32(rec.dayMask) || 1));
+      const activeSellingDays = Math.max(1, Math.min(observedDays, countMaskBits(rec.dateWords) || 1));
       const dailyAvgQty = rec.qty / observedDays;
       const activeDayAvgQty = rec.qty / activeSellingDays;
       const avgPricePerUnit = rec.qty > 0 ? rec.revenue / rec.qty : 0;
@@ -3417,7 +3987,7 @@ class AnalyticsStore {
       const performanceRequiredQty = dailyAvgQty * trendFactor * coverDays;
 
       // Variability safety buffer: steady daily items ~8-11%, intermittent/fast-growing items up to 28%
-      const activeRatio = Math.min(1, activeSellingDays / Math.max(1, Math.min(31, observedDays)));
+      const activeRatio = Math.min(1, activeSellingDays / Math.max(1, observedDays));
       const safetyBufferPct = Math.round(
         Math.max(8, Math.min(28, 8 + (1 - activeRatio) * 14 + (momentumPct > 10 ? 5 : 0))),
       );
@@ -3534,16 +4104,21 @@ class AnalyticsStore {
     };
   }
 
-  getStoreProductDemandIndex() {
-    if (this.demandIndexCache && this.demandIndexCache.version === this.dataVersion) {
-      return this.demandIndexCache.value;
+  getStoreProductDemandIndex(filter: { startDate?: string; endDate?: string } = {}) {
+    const norm = normalizeScopeFilter(filter);
+    const cacheKey = `${this.dataVersion}|${norm.startDate || ''}|${norm.endDate || ''}`;
+    const cached = this.demandIndexCache.get(cacheKey);
+    if (cached) return cached;
+    const value = this.computeStoreProductDemandIndex(norm);
+    if (this.demandIndexCache.size >= 6) {
+      const oldestKey = this.demandIndexCache.keys().next().value;
+      if (oldestKey !== undefined) this.demandIndexCache.delete(oldestKey);
     }
-    const value = this.computeStoreProductDemandIndex();
-    this.demandIndexCache = { version: this.dataVersion, value };
+    this.demandIndexCache.set(cacheKey, value);
     return value;
   }
 
-  private computeStoreProductDemandIndex(): {
+  private computeStoreProductDemandIndex(norm: NormalizedScopeFilter): {
     hasData: boolean;
     pioDateRange: { min: string; max: string; days: number } | null;
     stores: Map<string, StoreMeta>;
@@ -3576,16 +4151,6 @@ class AnalyticsStore {
     const storeDates = new Map<string, Set<string>>();
     const allDates = new Set<string>();
 
-    const popcount32 = (n: number): number => {
-      let x = n >>> 0;
-      let c = 0;
-      while (x) {
-        x &= x - 1;
-        c += 1;
-      }
-      return c;
-    };
-
     const computeBucketMomentumPct = (buckets: [number, number, number, number, number]): number => {
       const nonZero = buckets.filter((v) => v > 0);
       if (nonZero.length < 2) return 0;
@@ -3600,38 +4165,37 @@ class AnalyticsStore {
       return Math.max(-28, Math.min(35, rawPct));
     };
 
-    interface MergedPS {
-      storeKey: string;
-      region: string;
-      productId: string;
-      revenue: number;
-      qty: number;
-      orders: number;
-      dayMask: number;
-      bucketRev: [number, number, number, number, number];
-    }
-
-    const merged = new Map<string, MergedPS>();
-
     for (const slice of this.slices.values()) {
       for (const st of slice.stores.values()) {
         const ex = stores.get(st.storeKey);
         if (ex) {
-          ex.revenue += st.revenue;
-          ex.quantity += st.quantity;
-          ex.orders += st.orders;
-          ex.discount += st.discount;
-          ex.voidAmount += st.voidAmount;
-          ex.voidCount += st.voidCount;
-          ex.lineCount += st.lineCount;
+          if (!norm.hasDateFilter) {
+            ex.revenue += st.revenue;
+            ex.quantity += st.quantity;
+            ex.orders += st.orders;
+            ex.discount += st.discount;
+            ex.voidAmount += st.voidAmount;
+            ex.voidCount += st.voidCount;
+            ex.lineCount += st.lineCount;
+          }
         } else {
-          stores.set(st.storeKey, { ...st });
+          stores.set(st.storeKey, norm.hasDateFilter ? {
+            ...st,
+            revenue: 0,
+            quantity: 0,
+            orders: 0,
+            discount: 0,
+            voidAmount: 0,
+            voidCount: 0,
+            lineCount: 0,
+          } : { ...st });
         }
       }
       for (const [pid, meta] of slice.products.entries()) {
         if (!products.has(pid)) products.set(pid, meta);
       }
       for (const d of slice.dailyStoreStats.values()) {
+        if (!matchesDate(d.date, norm.startDate, norm.endDate)) continue;
         allDates.add(d.date);
         let sSet = storeDates.get(d.storeKey);
         if (!sSet) {
@@ -3639,38 +4203,103 @@ class AnalyticsStore {
           storeDates.set(d.storeKey, sSet);
         }
         sSet.add(d.date);
-      }
-      for (const ps of slice.productStoreStats.values()) {
-        const key = `${ps.storeKey}\x1f${ps.productId}`;
-        let acc = merged.get(key);
-        if (!acc) {
-          acc = {
-            storeKey: ps.storeKey,
-            region: ps.region,
-            productId: ps.productId,
-            revenue: 0,
-            qty: 0,
-            orders: 0,
-            dayMask: 0,
-            bucketRev: [0, 0, 0, 0, 0],
-          };
-          merged.set(key, acc);
-        }
-        acc.revenue += ps.revenue;
-        acc.qty += ps.qty;
-        acc.orders += ps.orderCount;
-        acc.dayMask |= ps.dayMask;
-        for (let b = 0; b < 5; b++) {
-          acc.bucketRev[b] += ps.bucketRev[b];
+        if (norm.hasDateFilter) {
+          const ex = stores.get(d.storeKey);
+          if (ex) {
+            ex.revenue += d.revenue;
+            ex.quantity += d.qty;
+            ex.orders += d.orders;
+            ex.discount += d.discount;
+            ex.voidAmount += d.voidAmount;
+            ex.voidCount += d.voidCount;
+            ex.lineCount += d.lineCount;
+          }
         }
       }
     }
 
     const sortedDates = Array.from(allDates).sort();
     const globalObservedDays = Math.max(1, sortedDates.length);
+    const minEpoch = sortedDates.length > 0 ? isoToEpochDay(sortedDates[0]) : 0;
+    const maxEpoch = sortedDates.length > 0 ? isoToEpochDay(sortedDates[sortedDates.length - 1]) : 0;
+    const spanDays = Math.max(1, maxEpoch - minEpoch + 1);
+    const globalDateToIdx = new Map<string, number>();
+    sortedDates.forEach((dt, idx) => globalDateToIdx.set(dt, idx));
+
     const storeObservedDays = new Map<string, number>();
     for (const [sk, set] of storeDates.entries()) {
       storeObservedDays.set(sk, Math.max(1, set.size));
+    }
+
+    interface MergedPS {
+      storeKey: string;
+      region: string;
+      productId: string;
+      revenue: number;
+      qty: number;
+      orders: number;
+      dateWords: number[];
+      bucketRev: [number, number, number, number, number];
+    }
+
+    const merged = new Map<string, MergedPS>();
+
+    for (const slice of this.slices.values()) {
+      const dps = slice.dailyPS;
+      const dateAllowed = new Uint8Array(dps.dateDict.length);
+      const bucketIdxByDIdx = new Int8Array(dps.dateDict.length);
+      const globalIdxByDIdx = new Int32Array(dps.dateDict.length);
+      for (let di = 0; di < dps.dateDict.length; di++) {
+        const iso = dps.dateDict[di];
+        const ok = matchesDate(iso, norm.startDate, norm.endDate);
+        dateAllowed[di] = ok ? 1 : 0;
+        if (!ok) {
+          bucketIdxByDIdx[di] = -1;
+          globalIdxByDIdx[di] = -1;
+        } else {
+          const dayOffset = Math.max(0, isoToEpochDay(iso) - minEpoch);
+          bucketIdxByDIdx[di] = Math.min(4, Math.floor((dayOffset * 5) / spanDays));
+          globalIdxByDIdx[di] = globalDateToIdx.get(iso) ?? -1;
+        }
+      }
+
+      for (let i = 0; i < dps.length; i++) {
+        const dIdx = dps.dateIdx[i];
+        if (dIdx < 0) {
+          if (norm.hasDateFilter) continue;
+        } else if (!dateAllowed[dIdx]) {
+          continue;
+        }
+        const sIdx = dps.storeIdx[i];
+        const storeKey = dps.storeDict[sIdx];
+        const region = dps.regionDict[sIdx];
+        const productId = dps.productDict[dps.prodIdx[i]];
+        const key = `${storeKey}\x1f${productId}`;
+        let acc = merged.get(key);
+        if (!acc) {
+          acc = {
+            storeKey,
+            region,
+            productId,
+            revenue: 0,
+            qty: 0,
+            orders: 0,
+            dateWords: [],
+            bucketRev: [0, 0, 0, 0, 0],
+          };
+          merged.set(key, acc);
+        }
+        const rev = dps.revenue[i];
+        acc.revenue += rev;
+        acc.qty += dps.qty[i];
+        acc.orders += dps.orders[i];
+        if (dIdx >= 0) {
+          const gIdx = globalIdxByDIdx[dIdx];
+          if (gIdx >= 0) markDateBit(acc.dateWords, gIdx);
+          const b = bucketIdxByDIdx[dIdx];
+          if (b >= 0) acc.bucketRev[b] += rev;
+        }
+      }
     }
 
     const demand = new Map<
@@ -3699,13 +4328,13 @@ class AnalyticsStore {
       if (rec.qty <= 0 && rec.revenue <= 0) continue;
       const stMeta = stores.get(rec.storeKey);
       const obsDays = storeObservedDays.get(rec.storeKey) ?? globalObservedDays;
-      const activeDays = Math.max(1, Math.min(Math.min(31, obsDays), popcount32(rec.dayMask) || 1));
+      const activeDays = Math.max(1, Math.min(obsDays, countMaskBits(rec.dateWords) || 1));
       const dailyAvgQty = rec.qty / obsDays;
       const momentumPct = computeBucketMomentumPct(rec.bucketRev);
       const trendFactor = Math.max(0.75, Math.min(1.3, 1 + (momentumPct / 100) * 0.45));
       const trend: ForecastTrendLabel =
         momentumPct >= 5 ? 'Growing' : momentumPct <= -5 ? 'Softening' : 'Stable';
-      const activeRatio = Math.min(1, activeDays / Math.max(1, Math.min(31, obsDays)));
+      const activeRatio = Math.min(1, activeDays / Math.max(1, obsDays));
       const safetyBufferPct = Math.round(
         Math.max(8, Math.min(28, 8 + (1 - activeRatio) * 14 + (momentumPct > 10 ? 5 : 0))),
       );
